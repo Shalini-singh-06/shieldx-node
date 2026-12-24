@@ -26,8 +26,10 @@ import { ZodValidationPipe } from '../common/validation/zod-validation.pipe';
 import { isUuid } from '../common/validation/uuid';
 import {
   createOrganizationSchema,
+  onboardingStepSchema,
   updateOrganizationSchema,
   type CreateOrganizationInput,
+  type OnboardingStepId,
   type UpdateOrganizationInput,
 } from './dto/organization.dto';
 import { OrganizationsService } from './organizations.service';
@@ -119,5 +121,54 @@ export class OrganizationScopedController {
       throw errors.notFound('Session not found');
     }
     return this.organizations.revokeSession(access, auth, sessionId);
+  }
+}
+
+@Controller('organizations/:orgId/onboarding')
+@UseGuards(OrganizationContextGuard, PermissionsGuard)
+export class OrganizationOnboardingController {
+  constructor(private readonly organizations: OrganizationsService) {}
+
+  private parseStep(value: string): OnboardingStepId {
+    const parsed = onboardingStepSchema.safeParse(value);
+    if (!parsed.success) {
+      throw errors.notFound('Onboarding step not found');
+    }
+    return parsed.data;
+  }
+
+  @Get()
+  @RequirePermission('organization:read')
+  state(@CurrentAuth() auth: AuthContext, @CurrentOrganization() access: OrganizationAccess) {
+    return this.organizations.onboardingState(access, auth);
+  }
+
+  @Post('steps/:step/complete')
+  @HttpCode(200)
+  @RequirePermission('organization:update')
+  completeStep(
+    @CurrentAuth() auth: AuthContext,
+    @CurrentOrganization() access: OrganizationAccess,
+    @Param('step') step: string,
+  ) {
+    return this.organizations.completeOnboardingStep(access, auth, this.parseStep(step));
+  }
+
+  @Post('steps/:step/skip')
+  @HttpCode(200)
+  @RequirePermission('organization:update')
+  skipStep(
+    @CurrentAuth() auth: AuthContext,
+    @CurrentOrganization() access: OrganizationAccess,
+    @Param('step') step: string,
+  ) {
+    return this.organizations.skipOnboardingStep(access, auth, this.parseStep(step));
+  }
+
+  @Post('complete')
+  @HttpCode(200)
+  @RequirePermission('organization:update')
+  complete(@CurrentAuth() auth: AuthContext, @CurrentOrganization() access: OrganizationAccess) {
+    return this.organizations.finishOnboarding(access, auth);
   }
 }

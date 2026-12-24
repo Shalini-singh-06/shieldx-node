@@ -39,6 +39,7 @@ export interface PublicOrganization {
   slug: string;
   name: string;
   role: MembershipRole;
+  onboardingCompleted: boolean;
 }
 
 export interface PublicUser {
@@ -576,13 +577,23 @@ export class AuthService {
       const memberships = await tx.membership.findMany({
         where: { userId, status: MembershipStatus.ACTIVE },
         orderBy: { createdAt: 'asc' },
-        include: { organization: { select: { id: true, slug: true, name: true } } },
+        include: {
+          organization: {
+            select: {
+              id: true,
+              slug: true,
+              name: true,
+              onboardingCompletedAt: true,
+            },
+          },
+        },
       });
       return memberships.map((membership) => ({
         id: membership.organization.id,
         slug: membership.organization.slug,
         name: membership.organization.name,
         role: membership.role,
+        onboardingCompleted: membership.organization.onboardingCompletedAt !== null,
       }));
     });
   }

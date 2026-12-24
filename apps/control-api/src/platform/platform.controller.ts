@@ -16,4 +16,9 @@ export class PlatformController {
   async users() {
     return { users: await this.platform.listUsers() };
   }
+
+  @Get('analytics')
+  async analytics() {
+    return this.platform.analytics();
+  }
 }

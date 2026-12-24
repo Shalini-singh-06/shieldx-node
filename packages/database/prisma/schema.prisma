@@ -494,6 +494,11 @@ model Organization {
   name                  String   @db.VarChar(200)
   createdById           String?  @db.Uuid
   industry              String   @default("") @db.VarChar(120)
+  organizationType      String   @default("") @db.VarChar(64)
+  companySize           String   @default("") @db.VarChar(64)
+  country               String   @default("") @db.VarChar(64)
+  description           String   @default("") @db.VarChar(1000)
+  logoDataUrl           String   @default("") @db.Text
   website               String   @default("") @db.VarChar(320)
   supportEmail          String   @default("") @db.VarChar(320)
   region                String   @default("US East") @db.VarChar(64)
@@ -508,6 +513,10 @@ model Organization {
   securityAlerts        Boolean  @default(true)
   productUpdates        Boolean  @default(false)
   weeklyDigest          Boolean  @default(false)
+  onboardingStartedAt   DateTime?
+  onboardingCompletedAt DateTime?
+  onboardingCompletedSteps String[] @default([])
+  onboardingSkippedSteps   String[] @default([])
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 

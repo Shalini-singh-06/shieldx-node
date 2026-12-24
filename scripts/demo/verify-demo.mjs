@@ -3,9 +3,8 @@
 // Run after `node scripts/demo/seed-demo.mjs` with the API listening on :3000.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { DEMO, ApiClient, log } from './lib.mjs';
+import { DEMO, ApiClient } from './lib.mjs';
 
-const ROOT = new URL('../../', import.meta.url);
 const { generateTotpCode } = await import(
   pathToFileURL(new URL('../../apps/control-api/dist/common/crypto/totp.js', import.meta.url).pathname).href
 );

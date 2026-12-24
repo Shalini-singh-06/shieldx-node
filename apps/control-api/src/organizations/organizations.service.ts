@@ -26,6 +26,7 @@ import { AuthService } from '../auth/auth.service';
 import type {
   CreateOrganizationInput,
   InviteMemberInput,
+  OnboardingStepId,
   UpdateOrganizationInput,
 } from './dto/organization.dto';
 
@@ -35,6 +36,48 @@ export interface OrganizationSummary {
   name: string;
   createdAt: Date;
 }
+
+/** Steps tracked by the first-run journey. `account` is implicit (the user is signed in). */
+const ONBOARDING_STEPS = ['organization', 'profile', 'team', 'preferences'] as const;
+type OnboardingStepKey = (typeof ONBOARDING_STEPS)[number];
+const MANDATORY_ONBOARDING_STEPS: readonly OnboardingStepKey[] = ['organization', 'profile'];
+
+function hasOrganizationIdentity(organization: {
+  organizationType: string;
+  companySize: string;
+  country: string;
+  timezone: string;
+  industry: string;
+}): boolean {
+  return Boolean(
+    organization.organizationType.trim() &&
+      organization.companySize.trim() &&
+      organization.country.trim() &&
+      organization.timezone.trim() &&
+      organization.industry.trim(),
+  );
+}
+
+function profileIsComplete(organization: {
+  description: string;
+  supportEmail: string;
+  industry: string;
+}): boolean {
+  return (
+    organization.description.trim().length >= 10 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(organization.supportEmail) &&
+    organization.industry.trim().length > 0
+  );
+}
+
+function withSet(target: string[], value: string): string[] {
+  return target.includes(value) ? target : [...target, value];
+}
+
+function withoutValue(target: string[], value: string): string[] {
+  return target.filter((entry) => entry !== value);
+}
+
 
 function slugify(value: string): string {
   return value
@@ -124,6 +167,16 @@ export class OrganizationsService {
           slug,
           name: input.name,
           createdById: user.id,
+          organizationType: input.organizationType ?? '',
+          companySize: input.companySize ?? '',
+          country: input.country ?? '',
+          industry: input.industry ?? '',
+          website: input.website ?? '',
+          supportEmail: input.supportEmail ?? '',
+          description: input.description ?? '',
+          logoDataUrl: input.logoDataUrl ?? '',
+          ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
+          onboardingStartedAt: new Date(),
         },
       });
       const membership = await tx.membership.create({
@@ -213,11 +266,254 @@ export class OrganizationsService {
       id: organization.id,
       slug: organization.slug,
       name: organization.name,
+      organizationType: organization.organizationType,
+      companySize: organization.companySize,
+      country: organization.country,
+      timezone: organization.timezone,
+      industry: organization.industry,
+      website: organization.website,
+      supportEmail: organization.supportEmail,
+      description: organization.description,
+      logoDataUrl: organization.logoDataUrl,
+      securityAlerts: organization.securityAlerts,
+      productUpdates: organization.productUpdates,
+      weeklyDigest: organization.weeklyDigest,
+      marketingOptIn: organization.marketingOptIn,
+      onboardingStartedAt: organization.onboardingStartedAt,
+      onboardingCompletedAt: organization.onboardingCompletedAt,
+      onboardingCompletedSteps: organization.onboardingCompletedSteps,
+      onboardingSkippedSteps: organization.onboardingSkippedSteps,
+      onboarding: this.buildOnboardingState(organization),
       createdAt: organization.createdAt,
       updatedAt: organization.updatedAt,
       role: access.role,
       permissions: permissionsForRole(access.role),
       counts: organization._count,
+    };
+  }
+
+  private buildOnboardingState(organization: {
+    organizationType: string;
+    companySize: string;
+    country: string;
+    timezone: string;
+    industry: string;
+    description: string;
+    supportEmail: string;
+    onboardingStartedAt: Date | null;
+    onboardingCompletedAt: Date | null;
+    onboardingCompletedSteps: string[];
+    onboardingSkippedSteps: string[];
+  }) {
+    const completedSteps = organization.onboardingCompletedSteps;
+    const skippedSteps = organization.onboardingSkippedSteps;
+    const organizationComplete =
+      completedSteps.includes('organization') || hasOrganizationIdentity(organization);
+    const profileComplete = completedSteps.includes('profile') && profileIsComplete(organization);
+    const statusFor = (step: OnboardingStepKey): 'complete' | 'skipped' | 'pending' => {
+      if (step === 'organization') return organizationComplete ? 'complete' : 'pending';
+      if (step === 'profile') return profileComplete ? 'complete' : 'pending';
+      if (skippedSteps.includes(step)) return 'skipped';
+      if (completedSteps.includes(step)) return 'complete';
+      return 'pending';
+    };
+    const steps = ONBOARDING_STEPS.map((step) => ({ id: step, status: statusFor(step) }));
+    const nextStep = steps.find((step) => step.status === 'pending')?.id ?? null;
+    return {
+      startedAt: organization.onboardingStartedAt,
+      completedAt: organization.onboardingCompletedAt,
+      completed: organization.onboardingCompletedAt !== null,
+      completedSteps: completedSteps.filter((step) => ONBOARDING_STEPS.includes(step as OnboardingStepKey)),
+      skippedSteps: skippedSteps.filter((step) => ONBOARDING_STEPS.includes(step as OnboardingStepKey)),
+      steps: [{ id: 'account', status: 'complete' as const }, ...steps],
+      nextStep,
+    };
+  }
+
+  async onboardingState(access: OrganizationAccess, auth: AuthContext) {
+    return this.database.withOrganization(access.organizationId, auth.user.id, async (tx) => {
+      const organization = await tx.organization.findUnique({
+        where: { id: access.organizationId },
+      });
+      if (!organization) {
+        throw errors.organizationNotFound();
+      }
+      return {
+        organizationId: organization.id,
+        name: organization.name,
+        ...this.buildOnboardingState(organization),
+      };
+    });
+  }
+
+  private assertCanCompleteProfile(organization: {
+    description: string;
+    supportEmail: string;
+    industry: string;
+  }): void {
+    if (profileIsComplete(organization)) return;
+    const details: string[] = [];
+    if (organization.description.trim().length < 10) {
+      details.push('Add an organization description of at least 10 characters');
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(organization.supportEmail)) {
+      details.push('Add a valid contact email');
+    }
+    if (!organization.industry.trim()) {
+      details.push('Select an industry');
+    }
+    throw new AppException(
+      'ONBOARDING_PROFILE_INCOMPLETE',
+      `Complete the organization profile before continuing. ${details.join('. ')}.`,
+      400,
+      { step: 'profile' },
+    );
+  }
+
+  async completeOnboardingStep(
+    access: OrganizationAccess,
+    auth: AuthContext,
+    step: OnboardingStepId,
+  ) {
+    return this.database.withOrganization(access.organizationId, auth.user.id, async (tx) => {
+      const organization = await tx.organization.findUnique({
+        where: { id: access.organizationId },
+      });
+      if (!organization) {
+        throw errors.organizationNotFound();
+      }
+      if (!hasOrganizationIdentity(organization)) {
+        throw new AppException(
+          'ONBOARDING_ORGANIZATION_INCOMPLETE',
+          'Complete the organization details before continuing.',
+          400,
+          { step: 'organization' },
+        );
+      }
+      if (step === 'profile') {
+        this.assertCanCompleteProfile(organization);
+      }
+      const updated = await tx.organization.update({
+        where: { id: access.organizationId },
+        data: {
+          onboardingCompletedSteps: withSet(organization.onboardingCompletedSteps, step),
+          onboardingSkippedSteps: withoutValue(organization.onboardingSkippedSteps, step),
+        },
+      });
+      await this.audit(
+        tx,
+        access.organizationId,
+        auth.user.id,
+        'onboarding.step_completed',
+        'organization',
+        access.organizationId,
+        { step },
+      );
+      return this.onboardingStateFromRecord(access.organizationId, organization.name, updated);
+    });
+  }
+
+  async skipOnboardingStep(
+    access: OrganizationAccess,
+    auth: AuthContext,
+    step: OnboardingStepId,
+  ) {
+    if (MANDATORY_ONBOARDING_STEPS.includes(step as OnboardingStepKey)) {
+      throw new AppException(
+        'ONBOARDING_STEP_REQUIRED',
+        'This onboarding step is required and cannot be skipped.',
+        400,
+        { step },
+      );
+    }
+    return this.database.withOrganization(access.organizationId, auth.user.id, async (tx) => {
+      const organization = await tx.organization.findUnique({
+        where: { id: access.organizationId },
+      });
+      if (!organization) {
+        throw errors.organizationNotFound();
+      }
+      const updated = await tx.organization.update({
+        where: { id: access.organizationId },
+        data: {
+          onboardingSkippedSteps: withSet(organization.onboardingSkippedSteps, step),
+          onboardingCompletedSteps: withoutValue(organization.onboardingCompletedSteps, step),
+        },
+      });
+      await this.audit(
+        tx,
+        access.organizationId,
+        auth.user.id,
+        'onboarding.step_skipped',
+        'organization',
+        access.organizationId,
+        { step },
+      );
+      return this.onboardingStateFromRecord(access.organizationId, organization.name, updated);
+    });
+  }
+
+  async finishOnboarding(access: OrganizationAccess, auth: AuthContext) {
+    return this.database.withOrganization(access.organizationId, auth.user.id, async (tx) => {
+      const organization = await tx.organization.findUnique({
+        where: { id: access.organizationId },
+      });
+      if (!organization) {
+        throw errors.organizationNotFound();
+      }
+      if (!hasOrganizationIdentity(organization)) {
+        throw new AppException(
+          'ONBOARDING_ORGANIZATION_INCOMPLETE',
+          'Complete the organization details before finishing onboarding.',
+          400,
+          { step: 'organization' },
+        );
+      }
+      this.assertCanCompleteProfile(organization);
+      const updated = await tx.organization.update({
+        where: { id: access.organizationId },
+        data: {
+          onboardingCompletedSteps: withSet(
+            withSet(organization.onboardingCompletedSteps, 'organization'),
+            'profile',
+          ),
+          onboardingCompletedAt: organization.onboardingCompletedAt ?? new Date(),
+        },
+      });
+      await this.audit(
+        tx,
+        access.organizationId,
+        auth.user.id,
+        'onboarding.completed',
+        'organization',
+        access.organizationId,
+        {},
+      );
+      return this.onboardingStateFromRecord(access.organizationId, organization.name, updated);
+    });
+  }
+
+  private onboardingStateFromRecord(
+    organizationId: string,
+    name: string,
+    organization: {
+      organizationType: string;
+      companySize: string;
+      country: string;
+      timezone: string;
+      industry: string;
+      description: string;
+      supportEmail: string;
+      onboardingStartedAt: Date | null;
+      onboardingCompletedAt: Date | null;
+      onboardingCompletedSteps: string[];
+      onboardingSkippedSteps: string[];
+    },
+  ) {
+    return {
+      organizationId,
+      name,
+      ...this.buildOnboardingState(organization),
     };
   }
 
@@ -241,6 +537,21 @@ export class OrganizationsService {
         data: {
           ...(input.name === undefined ? {} : { name: input.name }),
           ...(input.slug === undefined ? {} : { slug: input.slug }),
+          ...(input.organizationType === undefined
+            ? {}
+            : { organizationType: input.organizationType }),
+          ...(input.companySize === undefined ? {} : { companySize: input.companySize }),
+          ...(input.country === undefined ? {} : { country: input.country }),
+          ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
+          ...(input.industry === undefined ? {} : { industry: input.industry }),
+          ...(input.website === undefined ? {} : { website: input.website }),
+          ...(input.supportEmail === undefined ? {} : { supportEmail: input.supportEmail }),
+          ...(input.description === undefined ? {} : { description: input.description }),
+          ...(input.logoDataUrl === undefined ? {} : { logoDataUrl: input.logoDataUrl }),
+          ...(input.securityAlerts === undefined ? {} : { securityAlerts: input.securityAlerts }),
+          ...(input.productUpdates === undefined ? {} : { productUpdates: input.productUpdates }),
+          ...(input.weeklyDigest === undefined ? {} : { weeklyDigest: input.weeklyDigest }),
+          ...(input.marketingOptIn === undefined ? {} : { marketingOptIn: input.marketingOptIn }),
         },
       });
       await this.audit(
