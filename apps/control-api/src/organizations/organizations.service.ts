@@ -23,6 +23,7 @@ import { systemRoleId } from '../common/tenancy/scoped.helpers';
 import type { AuthContext } from '../auth/auth.types';
 import { SessionService } from '../auth/session.service';
 import { AuthService } from '../auth/auth.service';
+import { isMfaBypassEnabled } from '../auth/mfa-policy';
 import type {
   CreateOrganizationInput,
   InviteMemberInput,
@@ -222,6 +223,7 @@ export class OrganizationsService {
       throw errors.organizationNotFound();
     }
     if (
+      !isMfaBypassEnabled() &&
       (membership.role === MembershipRole.OWNER ||
         membership.role === MembershipRole.ADMIN) &&
       (!auth.user.mfaEnabled || !auth.session.mfaVerified)

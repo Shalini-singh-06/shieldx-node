@@ -6,6 +6,7 @@ import type { RequestWithAuth } from '../../common/http/request.types';
 import { isUuid } from '../../common/validation/uuid';
 import { DatabaseService } from '../../database/database.service';
 import { isPrivilegedRole } from '../../rbac/permissions';
+import { isMfaBypassEnabled } from '../mfa-policy';
 
 /**
  * Validates that:
@@ -56,6 +57,7 @@ export class OrganizationContextGuard implements CanActivate {
       throw errors.membershipSuspended();
     }
     if (
+      !isMfaBypassEnabled() &&
       isPrivilegedRole(membership.role) &&
       (!auth.user.mfaEnabled || !auth.session.mfaVerified)
     ) {

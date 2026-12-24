@@ -27,6 +27,7 @@ import type {
   LoginInput,
   RegisterInput,
 } from './dto/auth.dto';
+import { isMfaBypassEnabled } from './mfa-policy';
 import { SessionService } from './session.service';
 
 export interface RequestMeta {
@@ -259,7 +260,7 @@ export class AuthService {
       input.organizationSlug,
     );
 
-    if (user.mfaEnabled && user.mfaSecretEncrypted) {
+    if (user.mfaEnabled && user.mfaSecretEncrypted && !isMfaBypassEnabled()) {
       const challengeToken = randomToken(32);
       const challengeExpiresAt = new Date(Date.now() + this.challengeTtlMs);
       await this.database.client.mfaChallenge.create({
@@ -277,7 +278,9 @@ export class AuthService {
       return { status: 'mfa_challenge', challengeToken, challengeExpiresAt };
     }
 
-    const mfaSetupRequired = isPrivileged(user.platformRole, activeOrganization?.role ?? null);
+    const mfaSetupRequired =
+      !isMfaBypassEnabled() &&
+      isPrivileged(user.platformRole, activeOrganization?.role ?? null);
     if (mfaSetupRequired) {
       this.logger.warn(
         { userId: user.id, role: activeOrganization?.role ?? null },
@@ -562,6 +565,7 @@ export class AuthService {
       activeOrganization,
       organizations,
       mfaSetupRequired:
+        !isMfaBypassEnabled() &&
         isPrivileged(user.platformRole, activeOrganization?.role ?? null) &&
         (!user.mfaEnabled || !session.mfaVerified),
       session: {

@@ -153,6 +153,8 @@ export const controlApiEnvSchema = datastoreEnvSchema.extend({
   AUTH_LOGIN_MAX_IP_FAILURES: z.coerce.number().int().min(1).max(1_000).default(25),
   AUTH_LOGIN_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1_440).default(15),
   AUTH_EXPOSE_DEV_TOKENS: booleanStringSchema,
+  // Local development/demo escape hatch; ignored when APP_ENV=production.
+  AUTH_MFA_DISABLED: booleanStringSchema,
 
   // --- Phase 5 website onboarding and outbound probe guardrails ------------
   ONBOARDING_CNAME_TARGET: z.string().min(1).default('edge.shieldx.local'),
