@@ -1186,6 +1186,8 @@ export class IntelligenceService extends ScopedService {
 
     const action = String(event.action ?? metadata.action ?? 'log');
     const intelAction = String(intel.intel_action ?? metadata.intel_action ?? '');
+    const actionLc = action.toLowerCase();
+    const intelActionLc = intelAction.toLowerCase();
     const score = Number(intel.intel_score ?? metadata.intel_score ?? 0) || 0;
     const rule = String(intel.intel_rule ?? metadata.intel_rule ?? event.ruleId ?? '');
     const exempt = Boolean(intel.intel_exempt ?? metadata.intel_exempt ?? false);
@@ -1194,14 +1196,25 @@ export class IntelligenceService extends ScopedService {
     );
 
     let verdict = 'benign';
-    if (action === 'block' || intelAction === 'BLOCK') {
+    if (actionLc === 'block' || intelActionLc === 'block') {
       verdict = 'blocked';
-    } else if (action === 'challenge' || intelAction === 'CHALLENGE') {
+    } else if (actionLc === 'challenge' || intelActionLc === 'challenge') {
       verdict = 'challenged';
-    } else if (intelAction === 'RATE_LIMIT') {
+    } else if (intelActionLc === 'rate_limit') {
       verdict = 'rate_limited';
-    } else if (action === 'log' || intelAction === 'MONITOR' || score > 0) {
+    } else if (actionLc === 'log' || intelActionLc === 'monitor' || score > 0) {
       verdict = 'suspicious';
+    }
+
+    const blockedByWaf = verdict === 'blocked' && rule !== '';
+    if (blockedByWaf) {
+      evidence.push({
+        id: `waf:${rule}`,
+        type: 'waf_rule',
+        summary: `WAF rule ${rule} matched and blocked the request`,
+        detail: `Action BLOCK, mode ${String(metadata.waf_mode ?? 'ENFORCE')}`,
+        simulated: false,
+      });
     }
 
     const reasons: string[] = [];
@@ -1212,6 +1225,11 @@ export class IntelligenceService extends ScopedService {
     }
     for (const signal of primarySignals) {
       reasons.push(`${signal.id}: ${signal.detail}`);
+    }
+    if (reasons.length === 0 && blockedByWaf) {
+      reasons.push(
+        `The request was blocked at the edge by WAF rule ${rule}; the protected origin never received it.`,
+      );
     }
     if (reasons.length === 0) {
       reasons.push(
