@@ -203,7 +203,11 @@ UPDATE organizations SET
   timezone = 'Europe/Berlin',
   plan = 'Professional',
   seats = 10,
-  "mfaRequired" = false
+  "mfaRequired" = false,
+  "onboardingStartedAt" = now() - interval '34 days',
+  "onboardingCompletedAt" = now() - interval '33 days',
+  "onboardingCompletedSteps" = ARRAY['organization','security','profile','team','preferences'],
+  "onboardingSkippedSteps" = ARRAY[]::text[]
 WHERE id = ${q(orgId)};
 
 INSERT INTO organization_members (id, "organizationId", "userId", role, "roleId", status, "createdAt", "updatedAt")

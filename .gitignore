@@ -50,3 +50,6 @@ infrastructure/aws/environments/*/backend.hcl
 infrastructure/aws/environments/*/terraform.tfvars
 !infrastructure/aws/environments/*/backend.hcl.example
 !infrastructure/aws/environments/*/terraform.tfvars.example
+
+# Local demo MFA secret (never commit)
+scripts/demo/.demo-mfa
