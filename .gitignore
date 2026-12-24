@@ -1,0 +1,52 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+apps/dashboard/.vite/
+
+# Environment files and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Go
+apps/gateway/bin/
+*.test
+
+# Logs and local runtime data
+*.log
+logs/
+tmp/
+.data/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Terraform local state and environment inputs (never commit)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+infrastructure/aws/environments/*/backend.hcl
+infrastructure/aws/environments/*/terraform.tfvars
+!infrastructure/aws/environments/*/backend.hcl.example
+!infrastructure/aws/environments/*/terraform.tfvars.example

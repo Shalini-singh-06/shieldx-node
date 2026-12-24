@@ -1,0 +1,2328 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlatformRole {
+  SUPER_ADMIN
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  SECURITY_MANAGER
+  SECURITY_ANALYST
+  SECURITY_OPERATOR
+  READ_ONLY_VIEWER
+  EXECUTIVE
+  BILLING_MANAGER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum AuthTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum LoginOutcome {
+  SUCCESS
+  FAILED_PASSWORD
+  FAILED_MFA
+  THROTTLED
+}
+
+enum EventAction {
+  ALLOW
+  BLOCK
+  CHALLENGE
+  LOG
+}
+
+enum EventSeverity {
+  INFO
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum PolicyMode {
+  MONITOR
+  SIMULATE
+  ENFORCE
+}
+
+/// Deployment stage of a website. Each environment has its own domain, origin
+/// and monitoring data because they are separate Website rows.
+enum EnvironmentType {
+  DEVELOPMENT
+  STAGING
+  PRODUCTION
+}
+
+enum PolicyApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PolicyApprovalType {
+  ASSIGN
+  PROMOTE
+  UPDATE
+}
+
+enum ReportScope {
+  ORGANIZATION
+  WEBSITE
+  ENVIRONMENT
+}
+
+enum WebsiteStatus {
+  PROTECTED
+  MONITORING
+  PAUSED
+}
+
+enum ProtectionMode {
+  BLOCK
+  MONITOR
+}
+
+/// Phase 5 onboarding lifecycle. Values are intentionally lowercase because
+/// they are exposed directly to clients as the workflow state.
+enum OnboardingState {
+  pending_verification
+  verified
+  origin_pending
+  ssl_pending
+  ready_for_dns
+  proxy_verification
+  protected
+  failed
+  suspended
+}
+
+enum ProxyStatus {
+  not_configured
+  pending
+  verifying
+  routing
+  bypassed
+  error
+}
+
+enum WebsiteHealth {
+  unknown
+  healthy
+  degraded
+  down
+}
+
+enum OriginAuthType {
+  none
+  basic
+  bearer
+}
+
+enum OriginVerificationStatus {
+  unverified
+  verifying
+  verified
+  failed
+}
+
+enum DomainVerificationStatus {
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+enum SslStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+}
+
+enum IncidentStatus {
+  OPEN
+  ACKNOWLEDGED
+  INVESTIGATING
+  CONTAINED
+  RESOLVED
+  CLOSED
+  REOPENED
+  FALSE_POSITIVE
+}
+
+/// Operational priority (urgency of response), independent of severity.
+enum IncidentPriority {
+  P1
+  P2
+  P3
+  P4
+}
+
+enum IncidentTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  BLOCKED
+}
+
+enum IncidentEvidenceStatus {
+  PENDING_SCAN
+  AVAILABLE
+  QUARANTINED
+  REJECTED
+}
+
+enum IncidentReportStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  FINALIZED
+}
+
+enum IncidentAssignmentType {
+  PRIMARY
+  COLLABORATOR
+  TEAM
+}
+
+enum IncidentRelationType {
+  LINK
+  MERGE
+}
+
+enum IncidentNotificationChannel {
+  EMAIL
+  SLACK
+  TEAMS
+  WEBHOOK
+}
+
+enum IncidentNotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum WafRuleAction {
+  BLOCK
+  CHALLENGE
+  LOG
+}
+
+enum IpActionType {
+  ALLOW
+  MONITOR
+  BLOCK
+}
+
+/// Phase 8 traffic-abuse actions. LOG records the match without changing the
+/// response. TEMPORARY_BLOCK stores a Redis/local block for the configured
+/// duration before normal policy evaluation resumes.
+enum TrafficAction {
+  ALLOW
+  LOG
+  CHALLENGE
+  BLOCK
+  TEMPORARY_BLOCK
+}
+
+/// Bucket used by a rate-limit rule. USER and API_KEY read a configured
+/// identity source and hash it before use; this is anti-abuse bucketing, not
+/// authentication.
+enum RateLimitScope {
+  IP
+  ROUTE
+  TENANT
+  USER
+  API_KEY
+}
+
+enum BotAction {
+  ALLOW
+  MONITOR
+  CHALLENGE
+  RATE_LIMIT
+  BLOCK
+}
+
+/// Phase 10 threat-intelligence indicator kinds. ASN and country metadata are
+/// enrichment only: a country alone is never a malicious indicator.
+enum ThreatIndicatorType {
+  IP
+  CIDR
+  ASN
+  USER_AGENT
+  DOMAIN
+}
+
+enum ThreatFeedStatus {
+  ACTIVE
+  STALE
+  DISABLED
+  ERROR
+}
+
+/// Phase 11 API security. Findings are raised by the gateway from the cached
+/// policy snapshot and persisted by the control plane; request bodies are never
+/// stored, only schema shape and bounded evidence metadata.
+enum ApiFindingType {
+  SCHEMA_VIOLATION
+  AUTH_ANOMALY
+  EXCESSIVE_REQUESTS
+  API_KEY_ABUSE
+  SENSITIVE_ENDPOINT
+  VERSION_DRIFT
+  UNUSUAL_RESPONSE
+}
+
+enum ApiFindingStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+  FALSE_POSITIVE
+}
+
+enum ApiPolicyMode {
+  MONITOR
+  ENFORCE
+}
+
+enum ApiAction {
+  LOG
+  CHALLENGE
+  BLOCK
+}
+
+enum ApiSchemaStatus {
+  UNKNOWN
+  VALID
+  INVALID
+}
+
+enum ReportFormat {
+  PDF
+  CSV
+  JSON
+}
+
+enum ReportStatus {
+  READY
+  GENERATING
+  SCHEDULED
+}
+
+/// Phase 14: executive compliance tracking. Frameworks are tracked as a set of
+/// organization-owned control rows. ShieldX never certifies a framework; the
+/// status reflects only what an organization recorded for each mapped control.
+enum ComplianceFramework {
+  ISO_27001
+  SOC_2
+  GDPR
+}
+
+enum ComplianceControlStatus {
+  NOT_ASSESSED
+  COMPLIANT
+  PARTIALLY_COMPLIANT
+  NON_COMPLIANT
+  NEEDS_REVIEW
+}
+
+/// Executive report templates. A non-null value marks a Report row as an
+/// executive report so the security reports list can exclude it.
+enum ExecutiveReportTemplate {
+  WEEKLY_SUMMARY
+  MONTHLY_REPORT
+  QUARTERLY_REVIEW
+  SECURITY_POSTURE
+  COMPLIANCE_SUMMARY
+  CRITICAL_INCIDENT
+}
+
+enum SecurityScoreScope {
+  ORGANIZATION
+  WEBSITE
+  ENVIRONMENT
+}
+
+enum SecurityScoreCategoryKey {
+  WEBSITE_PROTECTION
+  API_SECURITY
+  CLOUD_COMPLIANCE
+  INCIDENT_MANAGEMENT
+}
+
+enum SecurityScoreStatus {
+  AVAILABLE
+  INSUFFICIENT_DATA
+}
+
+enum SecurityPosture {
+  EXCELLENT
+  GOOD
+  NEEDS_IMPROVEMENT
+  AT_RISK
+  CRITICAL
+}
+
+enum SecurityScoreFactorStatus {
+  PASS
+  FAIL
+  MISSING
+  STALE
+  NOT_CONNECTED
+}
+
+enum SecurityScoreRuleKind {
+  CATEGORY_WEIGHT
+  POSTURE_THRESHOLD
+  MINIMUM_EVIDENCE
+  EVIDENCE_FRESHNESS
+}
+
+enum SecurityScoreRecommendationStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  DISMISSED
+}
+
+enum SecurityScoreTrigger {
+  REQUEST
+  MANUAL
+  SCHEDULED
+  SOURCE_CHANGE
+}
+
+enum IntegrationStatus {
+  HEALTHY
+  ATTENTION
+  NOT_CONNECTED
+}
+
+enum InvoiceStatus {
+  PAID
+  DUE
+  VOID
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+/// Global identity. A user is not owned by an organization; access is granted
+/// only through an explicit Membership row.
+model User {
+  id                        String        @id @default(uuid()) @db.Uuid
+  email                     String        @unique @db.VarChar(320)
+  displayName               String        @db.VarChar(200)
+  passwordHash              String        @db.Text
+  emailVerifiedAt           DateTime?
+  platformRole              PlatformRole?
+  mfaEnabled                Boolean       @default(false)
+  mfaSecretEncrypted        String?       @db.Text
+  mfaPendingSecretEncrypted String?       @db.Text
+  disabledAt                DateTime?
+  lastLoginAt               DateTime?
+  createdAt                 DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
+
+  memberships       Membership[]
+  sessions          Session[]
+  authTokens        AuthToken[]
+  mfaChallenges     MfaChallenge[]
+  recoveryCodes     RecoveryCode[]
+  loginAttempts     LoginAudit[]
+  invitationsSent   Invitation[]    @relation("InvitationInvitedBy")
+  auditActions      AuditLog[]      @relation("AuditActor")
+  assignedIncidents Incident[]      @relation("IncidentAssignee")
+  createdIncidents  Incident[]      @relation("IncidentCreatedBy")
+  updatedIncidents  Incident[]      @relation("IncidentUpdatedBy")
+  resolvedIncidents Incident[]      @relation("IncidentResolvedBy")
+  incidentActions   IncidentEvent[] @relation("IncidentEventActor")
+  incidentAssignmentsAsAssignee IncidentAssignment[] @relation("IncidentAssignmentAssignee")
+  incidentAssignmentsAsActor    IncidentAssignment[] @relation("IncidentAssignmentActor")
+  incidentNotesAuthored IncidentNote[] @relation("IncidentNoteAuthor")
+  incidentNotesEdited   IncidentNote[] @relation("IncidentNoteEditor")
+  incidentEvidenceUploaded IncidentEvidence[] @relation("IncidentEvidenceUploader")
+  incidentTimelineActions IncidentTimelineEntry[] @relation("IncidentTimelineActor")
+  incidentTasksOwned   IncidentTask[] @relation("IncidentTaskOwner")
+  incidentTasksCreated IncidentTask[] @relation("IncidentTaskCreator")
+  incidentStatusActions IncidentStatusHistory[] @relation("IncidentStatusActor")
+  incidentReportsCreated  IncidentReport[] @relation("IncidentReportCreator")
+  incidentReportsReviewed IncidentReport[] @relation("IncidentReportReviewer")
+  incidentReportsApproved IncidentReport[] @relation("IncidentReportApprover")
+  incidentRelationsCreated IncidentRelation[] @relation("IncidentRelationCreator")
+  incidentEventLinksCreated IncidentEventLink[] @relation("IncidentEventLinkCreator")
+  notifications     Notification[]
+
+  @@index([emailVerifiedAt])
+  @@index([createdAt])
+  @@map("users")
+}
+
+/// Tenant boundary. Organization rows are resolved through membership checks;
+/// all child data is protected by PostgreSQL RLS as defense in depth.
+model Organization {
+  id                    String   @id @default(uuid()) @db.Uuid
+  slug                  String   @unique @db.VarChar(64)
+  name                  String   @db.VarChar(200)
+  createdById           String?  @db.Uuid
+  industry              String   @default("") @db.VarChar(120)
+  website               String   @default("") @db.VarChar(320)
+  supportEmail          String   @default("") @db.VarChar(320)
+  region                String   @default("US East") @db.VarChar(64)
+  timezone              String   @default("UTC") @db.VarChar(64)
+  plan                  String   @default("Trial") @db.VarChar(64)
+  seats                 Int      @default(5)
+  mfaRequired           Boolean  @default(false)
+  ssoEnabled            Boolean  @default(false)
+  sessionTimeoutMinutes Int      @default(60)
+  dataRetentionDays     Int      @default(90)
+  marketingOptIn        Boolean  @default(false)
+  securityAlerts        Boolean  @default(true)
+  productUpdates        Boolean  @default(false)
+  weeklyDigest          Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  memberships       Membership[]
+  invitations       Invitation[]
+  events            SecurityEvent[]
+  auditLogs         AuditLog[]
+  policies          Policy[]
+  policyVersions    PolicyVersion[]
+  policyRules       PolicyRule[]
+  policyAssignments PolicyAssignment[]
+  policyApprovals   PolicyApproval[]
+  websites          Website[]
+  domains           DomainVerification[]
+  origins           OriginServer[]
+  sslCertificates   SslCertificate[]
+  incidents         Incident[]
+  incidentEvents    IncidentEvent[]
+  securityTeams     SecurityTeam[]
+  incidentCounters  IncidentCounter[]
+  incidentAssignments IncidentAssignment[]
+  incidentNotes     IncidentNote[]
+  incidentEvidence  IncidentEvidence[]
+  incidentTimeline  IncidentTimelineEntry[]
+  incidentTasks     IncidentTask[]
+  incidentStatusHistory IncidentStatusHistory[]
+  incidentSlaPolicies IncidentSlaPolicy[]
+  incidentReports   IncidentReport[]
+  incidentNotifications IncidentNotification[]
+  incidentRelations IncidentRelation[]
+  incidentEventLinks IncidentEventLink[]
+  wafRules          WafRule[]
+  wafFalsePositives WafFalsePositive[]
+  ipRecords         IpList[]
+  temporaryBlocks   TemporaryBlock[]
+  ipMetadata        IpMetadata[]
+  botPolicies       BotPolicy[]
+  botSources        BotSource[]
+  botExceptions     BotException[]
+  threatFeeds       ThreatFeed[]
+  threatIndicators  ThreatIndicator[]
+  apiEndpoints      ApiEndpoint[]
+  apiSpecifications ApiSpecification[]
+  apiPolicy         ApiPolicy?
+  apiRouteLimits    ApiRouteLimit[]
+  apiFindings       ApiFinding[]
+  rateLimitRules    RateLimitRule[]
+  notifications     Notification[]
+  subscriptions     Subscription[]
+  usageRecords      UsageRecord[]
+  invoices          Invoice[]
+  apiKeys           ApiKey[]
+  reports           Report[]
+  complianceControls ComplianceControl[]
+  securityScoreSnapshots       SecurityScoreSnapshot[]
+  securityScoreCategories      SecurityScoreCategory[]
+  securityScoreFactors         SecurityScoreFactor[]
+  securityScoringRules         SecurityScoringRule[]
+  securityScoreRecommendations SecurityScoreRecommendation[]
+  integrations      Integration[]
+  roles             Role[]
+  aiAnalyses        AiAnalysis[]
+  aiRecommendations AiRecommendation[]
+
+  @@index([createdAt])
+  @@map("organizations")
+}
+
+model Membership {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  userId         String           @db.Uuid
+  role           MembershipRole   @default(READ_ONLY_VIEWER)
+  roleId         String?          @db.Uuid
+  status         MembershipStatus @default(ACTIVE)
+  invitedById    String?          @db.Uuid
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleRef      Role?        @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, userId])
+  @@index([userId, status])
+  @@index([organizationId, role])
+  @@index([roleId])
+  @@map("organization_members")
+}
+
+model Role {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @db.Uuid
+  key            String   @db.VarChar(64)
+  name           String   @db.VarChar(120)
+  description    String   @default("") @db.VarChar(500)
+  isSystem       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization?    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships  Membership[]
+  permissions  RolePermission[]
+
+  @@unique([organizationId, key])
+  @@index([isSystem])
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique @db.VarChar(80)
+  name        String   @db.VarChar(160)
+  description String   @default("") @db.VarChar(500)
+  category    String   @default("general") @db.VarChar(64)
+  createdAt   DateTime @default(now())
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Invitation {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  email          String           @db.VarChar(320)
+  role           MembershipRole
+  tokenHash      String           @unique @db.VarChar(128)
+  invitedById    String?          @db.Uuid
+  status         InvitationStatus @default(PENDING)
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User?        @relation("InvitationInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([organizationId, email, status])
+  @@index([expiresAt])
+  @@map("invitations")
+}
+
+/// Server-side session. Only a SHA-256 hash of the bearer token is stored.
+model Session {
+  id                   String    @id @default(uuid()) @db.Uuid
+  userId               String    @db.Uuid
+  tokenHash            String    @unique @db.VarChar(128)
+  csrfHash             String    @db.VarChar(128)
+  activeOrganizationId String?   @db.Uuid
+  mfaVerified          Boolean   @default(false)
+  ipAddress            String?   @db.VarChar(45)
+  userAgent            String?   @db.VarChar(512)
+  createdAt            DateTime  @default(now())
+  lastUsedAt           DateTime  @default(now())
+  expiresAt            DateTime
+  revokedAt            DateTime?
+  revokedReason        String?   @db.VarChar(128)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([activeOrganizationId])
+  @@map("sessions")
+}
+
+/// Short-lived second factor challenge issued after a correct password.
+model MfaChallenge {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique @db.VarChar(128)
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("mfa_challenges")
+}
+
+model RecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @unique @db.VarChar(128)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@map("recovery_codes")
+}
+
+model AuthToken {
+  id         String           @id @default(uuid()) @db.Uuid
+  userId     String           @db.Uuid
+  purpose    AuthTokenPurpose
+  tokenHash  String           @unique @db.VarChar(128)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+  @@map("auth_tokens")
+}
+
+/// Login journal used both for user-facing history and DB-backed throttling.
+model LoginAudit {
+  id             String       @id @default(uuid()) @db.Uuid
+  userId         String?      @db.Uuid
+  email          String       @db.VarChar(320)
+  organizationId String?      @db.Uuid
+  outcome        LoginOutcome
+  ipAddress      String?      @db.VarChar(45)
+  userAgent      String?      @db.VarChar(512)
+  createdAt      DateTime     @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([email, createdAt])
+  @@index([ipAddress, createdAt])
+  @@index([userId, createdAt])
+  @@map("login_audits")
+}
+
+model Website {
+  id                      String          @id @default(uuid()) @db.Uuid
+  organizationId          String          @db.Uuid
+  name                    String          @db.VarChar(160)
+  domain                  String          @db.VarChar(320)
+  status                  WebsiteStatus   @default(MONITORING)
+  protectionMode          ProtectionMode  @default(MONITOR)
+  environment             EnvironmentType @default(PRODUCTION)
+  region                  String          @default("US East") @db.VarChar(64)
+  onboardingState         OnboardingState @default(pending_verification)
+  onboardingStartedAt     DateTime?
+  onboardingCompletedAt   DateTime?
+  onboardingFailureReason String?         @db.Text
+  proxyStatus             ProxyStatus     @default(not_configured)
+  proxyStatusDetail       String?         @db.VarChar(500)
+  health                  WebsiteHealth   @default(unknown)
+  healthMessage           String?         @db.VarChar(500)
+  lastHealthCheckAt       DateTime?
+  lastTrafficAt           DateTime?
+  trafficVerifiedAt       DateTime?
+  protectionActivatedAt   DateTime?
+  suspendedAt             DateTime?
+  createdById             String?         @db.Uuid
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+
+  organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  domains           DomainVerification[]
+  origins           OriginServer[]
+  sslCertificates   SslCertificate[]
+  wafRules          WafRule[]
+  wafFalsePositives WafFalsePositive[]
+  rateLimitRules    RateLimitRule[]
+  ipLists           IpList[]
+  temporaryBlocks   TemporaryBlock[]
+  botPolicies       BotPolicy[]
+  botSources        BotSource[]
+  botExceptions     BotException[]
+  incidents         Incident[]
+  events            SecurityEvent[]
+  apiEndpoints      ApiEndpoint[]
+  apiSpecifications ApiSpecification[]
+  apiRouteLimits    ApiRouteLimit[]
+  apiFindings       ApiFinding[]
+  policies          Policy[]
+  policyAssignments PolicyAssignment[]
+  policyApprovals   PolicyApproval[]
+  reports           Report[]
+  securityScoreSnapshots SecurityScoreSnapshot[]
+
+  @@unique([organizationId, domain])
+  @@index([organizationId, status])
+  @@index([organizationId, environment])
+  @@index([organizationId, onboardingState])
+  @@index([organizationId, createdAt])
+  @@map("websites")
+}
+
+model DomainVerification {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  organizationId       String                   @db.Uuid
+  websiteId            String                   @db.Uuid
+  domain               String                   @db.VarChar(320)
+  method               String                   @default("TXT") @db.VarChar(16)
+  token                String                   @db.VarChar(128)
+  status               DomainVerificationStatus @default(PENDING)
+  isPrimary            Boolean                  @default(false)
+  cnameTarget          String?                  @db.VarChar(320)
+  dnsResult            Json?
+  failureReason        String?                  @db.Text
+  verificationAttempts Int                      @default(0)
+  verifiedAt           DateTime?
+  lastCheckedAt        DateTime?
+  createdAt            DateTime                 @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website      @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([websiteId, domain])
+  @@index([organizationId, status])
+  @@index([websiteId, isPrimary])
+  @@map("domain_verifications")
+}
+
+model OriginServer {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  organizationId       String                   @db.Uuid
+  websiteId            String                   @db.Uuid
+  label                String                   @default("Primary origin") @db.VarChar(160)
+  hostname             String                   @db.VarChar(255)
+  port                 Int                      @default(443)
+  protocol             String                   @default("https") @db.VarChar(16)
+  health               String                   @default("unknown") @db.VarChar(32)
+  latencyMs            Int?
+  lastCheckedAt        DateTime?
+  authType             OriginAuthType           @default(none)
+  username             String?                  @db.VarChar(320)
+  encryptedCredentials String?                  @db.Text
+  tlsVerify            Boolean                  @default(true)
+  tlsServerName        String?                  @db.VarChar(255)
+  verificationStatus   OriginVerificationStatus @default(unverified)
+  verifiedAt           DateTime?
+  failureReason        String?                  @db.Text
+  resolvedIps          String[]                 @default([])
+  lastResolvedAt       DateTime?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website      @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([websiteId, hostname, port])
+  @@index([organizationId, health])
+  @@index([websiteId, verificationStatus])
+  @@map("origin_servers")
+}
+
+model SslCertificate {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  websiteId      String    @db.Uuid
+  issuer         String    @db.VarChar(160)
+  serialNumber   String    @db.VarChar(160)
+  fingerprint    String?   @db.VarChar(160)
+  keyAlgorithm   String    @default("ECDSA P-256") @db.VarChar(64)
+  issuedAt       DateTime
+  expiresAt      DateTime
+  renewalAt      DateTime?
+  status         SslStatus @default(PENDING)
+  autoRenew      Boolean   @default(true)
+  simulated      Boolean   @default(true)
+  lastError      String?   @db.Text
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website      @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([websiteId, serialNumber])
+  @@index([organizationId, expiresAt])
+  @@map("ssl_certificates")
+}
+
+model Policy {
+  id                       String     @id @default(uuid()) @db.Uuid
+  organizationId           String     @db.Uuid
+  websiteId                String?    @db.Uuid
+  name                     String     @db.VarChar(128)
+  description              String     @default("") @db.VarChar(500)
+  mode                     PolicyMode @default(MONITOR)
+  enabled                  Boolean    @default(true)
+  environment              EnvironmentType?
+  wafEnabled               Boolean    @default(false)
+  wafParanoiaLevel         Int        @default(1)
+  wafManagedRuleset        String     @default("OWASP Core Rule Set") @db.VarChar(120)
+  wafManagedRulesetVersion String     @default("4.0.0-embedded") @db.VarChar(64)
+  trafficProtectionEnabled Boolean    @default(false)
+  reputationChallengeScore Int        @default(60)
+  reputationBlockScore     Int        @default(85)
+  reputationTtlSeconds     Int        @default(3600)
+  challengeDifficulty      Int        @default(3)
+  challengeTtlSeconds      Int        @default(900)
+  createdById              String?    @db.Uuid
+  createdAt                DateTime   @default(now())
+  updatedAt                DateTime   @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?        @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  versions     PolicyVersion[]
+  rules        PolicyRule[]
+  assignments  PolicyAssignment[]
+  approvals    PolicyApproval[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId, updatedAt])
+  @@index([organizationId, environment])
+  @@map("security_policies")
+}
+
+/// A reusable policy can be assigned to many websites. The assignment carries
+/// an environment snapshot plus optional per-website overrides so a shared
+/// policy can be tuned for a single property without forking the policy itself.
+model PolicyAssignment {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @db.Uuid
+  policyId       String          @db.Uuid
+  websiteId      String          @db.Uuid
+  environment    EnvironmentType
+  mode           PolicyMode?
+  enabled        Boolean         @default(true)
+  overrides      Json            @default("{}")
+  assignedById   String?         @db.Uuid
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  website      Website      @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, websiteId])
+  @@index([organizationId, websiteId])
+  @@index([organizationId, environment])
+  @@map("policy_assignments")
+}
+
+/// Production changes are staged here until an authorized approver accepts
+/// them. Nothing in this table changes live policy on its own.
+model PolicyApproval {
+  id             String               @id @default(uuid()) @db.Uuid
+  organizationId String               @db.Uuid
+  policyId       String               @db.Uuid
+  websiteId      String?              @db.Uuid
+  environment    EnvironmentType
+  type           PolicyApprovalType
+  status         PolicyApprovalStatus @default(PENDING)
+  payload        Json                 @default("{}")
+  validation     Json                 @default("{}")
+  note           String               @default("") @db.VarChar(1000)
+  requestedById  String?              @db.Uuid
+  decidedById    String?              @db.Uuid
+  decidedAt      DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([organizationId, policyId])
+  @@index([organizationId, environment])
+  @@map("policy_approvals")
+}
+
+model PolicyVersion {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @db.Uuid
+  policyId       String     @db.Uuid
+  version        Int
+  mode           PolicyMode @default(MONITOR)
+  document       Json
+  createdBy      String     @db.VarChar(128)
+  createdAt      DateTime   @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, version])
+  @@index([organizationId, createdAt])
+  @@index([policyId, createdAt])
+  @@map("policy_versions")
+}
+
+model WafRule {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  websiteId      String?       @db.Uuid
+  name           String        @db.VarChar(160)
+  description    String        @default("") @db.VarChar(500)
+  ruleKey        String        @default("") @db.VarChar(64)
+  category       String        @default("custom") @db.VarChar(64)
+  pattern        String        @db.Text
+  severity       String        @default("MEDIUM") @db.VarChar(16)
+  version        Int           @default(1)
+  conditions     Json          @default("[]")
+  managed        Boolean       @default(false)
+  action         WafRuleAction @default(BLOCK)
+  priority       Int           @default(100)
+  enabled        Boolean       @default(true)
+  createdById    String?       @db.Uuid
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  policyRules  PolicyRule[]
+
+  @@unique([organizationId, ruleKey])
+  @@index([organizationId, enabled])
+  @@index([organizationId, websiteId])
+  @@index([organizationId, category])
+  @@map("waf_rules")
+}
+
+model WafFalsePositive {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  websiteId      String?  @db.Uuid
+  ruleId         String   @db.VarChar(64)
+  pathPrefix     String   @default("") @db.VarChar(512)
+  reason         String   @default("") @db.VarChar(500)
+  enabled        Boolean  @default(true)
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, ruleId, pathPrefix])
+  @@index([organizationId, enabled])
+  @@index([organizationId, websiteId])
+  @@map("waf_false_positives")
+}
+
+model PolicyRule {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  policyId       String        @db.Uuid
+  wafRuleId      String?       @db.Uuid
+  name           String        @db.VarChar(160)
+  expression     String        @db.Text
+  action         WafRuleAction @default(BLOCK)
+  priority       Int           @default(100)
+  enabled        Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  policy       Policy       @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  wafRule      WafRule?     @relation(fields: [wafRuleId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, policyId])
+  @@index([policyId, priority])
+  @@map("policy_rules")
+}
+
+model IpList {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  websiteId      String?       @db.Uuid
+  value          String        @db.VarChar(64)
+  // Legacy Phase 4 action. New writes set both type and the Phase 8 action so
+  // older clients keep working while the gateway reads action.
+  type           IpActionType  @default(BLOCK)
+  action         TrafficAction @default(BLOCK)
+  reason         String        @default("") @db.VarChar(500)
+  expiresAt      DateTime?
+  createdById    String?       @db.Uuid
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @default(now()) @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, type, value])
+  @@index([organizationId, action])
+  @@index([organizationId, websiteId])
+  @@index([organizationId, expiresAt])
+  @@map("ip_lists")
+}
+
+model RateLimitRule {
+  id                    String         @id @default(uuid()) @db.Uuid
+  organizationId        String         @db.Uuid
+  websiteId             String?        @db.Uuid
+  name                  String         @db.VarChar(160)
+  pathPattern           String         @default("*") @db.VarChar(500)
+  scope                 RateLimitScope @default(IP)
+  // header:<name>, cookie:<name>, bearer, or empty. USER/API_KEY scopes use
+  // this source and hash the value before it becomes a counter key.
+  keySource             String         @default("") @db.VarChar(120)
+  threshold             Int            @default(100)
+  windowSeconds         Int            @default(60)
+  action                TrafficAction  @default(CHALLENGE)
+  temporaryBlockSeconds Int            @default(300)
+  priority              Int            @default(100)
+  enabled               Boolean        @default(true)
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, enabled])
+  @@index([organizationId, websiteId])
+  @@map("rate_limit_rules")
+}
+
+/// Manually created or automatically escalated temporary blocks. The gateway
+/// mirrors these into Redis with a TTL; the snapshot carries the DB rows so a
+/// control-plane restart does not silently forget active blocks.
+model TemporaryBlock {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  websiteId      String?  @db.Uuid
+  value          String   @db.VarChar(64)
+  reason         String   @default("") @db.VarChar(500)
+  expiresAt      DateTime
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, expiresAt])
+  @@index([organizationId, websiteId])
+  @@map("temporary_blocks")
+}
+
+/// Operator-supplied ASN/geographic metadata for a CIDR. Phase 8 does not ship
+/// a commercial GeoIP database, so every row is marked simulated and the
+/// gateway surfaces that flag in events and health output.
+model IpMetadata {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @db.Uuid
+  cidr            String   @db.VarChar(64)
+  asn             String   @default("") @db.VarChar(32)
+  asnOrganization String   @default("") @db.VarChar(200)
+  country         String   @default("") @db.VarChar(80)
+  countryCode     String   @default("") @db.VarChar(8)
+  region          String   @default("") @db.VarChar(100)
+  city            String   @default("") @db.VarChar(100)
+  reputation      Int      @default(0)
+  confidence      Int      @default(0)
+  tags            Json     @default("[]")
+  simulated       Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, cidr])
+  @@map("ip_metadata")
+}
+
+model Incident {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  websiteId      String?        @db.Uuid
+  incidentNumber String         @db.VarChar(32)
+  title          String         @db.VarChar(240)
+  description    String         @default("") @db.Text
+  severity       EventSeverity  @default(MEDIUM)
+  priority       IncidentPriority @default(P3)
+  status         IncidentStatus @default(OPEN)
+  environment    EnvironmentType?
+  detectionSource String        @default("MANUAL") @db.VarChar(64)
+  correlationKey String?        @db.VarChar(320)
+  dedupKey       String?        @db.VarChar(320)
+  assignedToId   String?        @db.Uuid
+  teamId         String?        @db.Uuid
+  createdById    String?        @db.Uuid
+  updatedById    String?        @db.Uuid
+  resolvedById   String?        @db.Uuid
+  mergedIntoId   String?        @db.Uuid
+  detectedAt     DateTime       @default(now())
+  acknowledgedAt DateTime?
+  containedAt    DateTime?
+  resolvedAt     DateTime?
+  closedAt       DateTime?
+  reopenedAt     DateTime?
+  reopenCount    Int            @default(0)
+  resolutionSummary String      @default("") @db.Text
+  rootCause      String         @default("") @db.Text
+  actionsTaken   String         @default("") @db.Text
+  remainingRisks String         @default("") @db.Text
+  falsePositiveReason String?   @db.Text
+  slaAckDueAt    DateTime?
+  slaResolveDueAt DateTime?
+  slaAckBreachedAt DateTime?
+  slaResolveBreachedAt DateTime?
+  slaPausedAt    DateTime?
+  slaPausedMs    Int            @default(0)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website        Website?        @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  assignedTo     User?           @relation("IncidentAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  team           SecurityTeam?   @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  createdBy      User?           @relation("IncidentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy      User?           @relation("IncidentUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  resolvedBy     User?           @relation("IncidentResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  mergedInto     Incident?       @relation("IncidentMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom     Incident[]      @relation("IncidentMerge")
+  events         IncidentEvent[]
+  assignments    IncidentAssignment[]
+  notes          IncidentNote[]
+  evidence       IncidentEvidence[]
+  timeline       IncidentTimelineEntry[]
+  tasks          IncidentTask[]
+  statusHistory  IncidentStatusHistory[]
+  reports        IncidentReport[]
+  notifications  IncidentNotification[]
+  relationsFrom  IncidentRelation[] @relation("IncidentRelationSource")
+  relationsTo    IncidentRelation[] @relation("IncidentRelationTarget")
+  eventLinks     IncidentEventLink[]
+
+  @@unique([organizationId, incidentNumber])
+  @@unique([organizationId, dedupKey])
+  @@index([organizationId, status])
+  @@index([organizationId, severity])
+  @@index([organizationId, priority])
+  @@index([organizationId, detectedAt])
+  @@index([organizationId, correlationKey])
+  @@index([organizationId, assignedToId])
+  @@index([organizationId, teamId])
+  @@map("security_incidents")
+}
+
+/// Analyst team that incidents and remediation tasks can be assigned to.
+model SecurityTeam {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  name           String   @db.VarChar(120)
+  description    String   @default("") @db.VarChar(500)
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incidents    Incident[]
+  assignments  IncidentAssignment[]
+
+  @@unique([organizationId, name])
+  @@map("security_teams")
+}
+
+/// Per-organization monotonic counter used to render human-readable ids
+/// such as INC-000124 without ever reusing a number.
+model IncidentCounter {
+  organizationId String   @id @db.Uuid
+  lastValue      Int      @default(0)
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("incident_counters")
+}
+
+model IncidentAssignment {
+  id             String                @id @default(uuid()) @db.Uuid
+  organizationId String                @db.Uuid
+  incidentId     String                @db.Uuid
+  assigneeId     String?               @db.Uuid
+  teamId         String?               @db.Uuid
+  assignmentType IncidentAssignmentType @default(PRIMARY)
+  action         String                @default("assigned") @db.VarChar(32)
+  note           String                @default("") @db.VarChar(500)
+  assignedById   String?               @db.Uuid
+  createdAt      DateTime              @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  assignee     User?        @relation("IncidentAssignmentAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  assignedBy   User?        @relation("IncidentAssignmentActor", fields: [assignedById], references: [id], onDelete: SetNull)
+  team         SecurityTeam? @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, incidentId, createdAt])
+  @@index([organizationId, assigneeId])
+  @@map("incident_assignments")
+}
+
+model IncidentNote {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  incidentId     String   @db.Uuid
+  authorId       String?  @db.Uuid
+  content        String   @db.Text
+  evidenceRefs   Json     @default("[]")
+  editedAt       DateTime?
+  editedById     String?  @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  author       User?        @relation("IncidentNoteAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  editedBy     User?        @relation("IncidentNoteEditor", fields: [editedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, incidentId, createdAt])
+  @@map("incident_notes")
+}
+
+model IncidentEvidence {
+  id             String                @id @default(uuid()) @db.Uuid
+  organizationId String                @db.Uuid
+  incidentId     String                @db.Uuid
+  uploadedById   String?               @db.Uuid
+  fileName       String                @db.VarChar(255)
+  contentType    String                @db.VarChar(160)
+  sizeBytes      Int
+  storageKey     String                @db.VarChar(400)
+  checksum       String                @db.VarChar(128)
+  status         IncidentEvidenceStatus @default(PENDING_SCAN)
+  scanEngine     String                @default("local-simulated") @db.VarChar(80)
+  scanResult     String                @default("") @db.VarChar(500)
+  metadata       Json                  @default("{}")
+  retentionUntil DateTime?
+  availableAt    DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  uploadedBy   User?        @relation("IncidentEvidenceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, incidentId, createdAt])
+  @@map("incident_evidence")
+}
+
+/// Append-only, hash-chained timeline. A database trigger rejects UPDATE and
+/// DELETE so an application bug cannot rewrite history.
+model IncidentTimelineEntry {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  incidentId     String   @db.Uuid
+  type           String   @db.VarChar(64)
+  message        String   @db.Text
+  actorId        String?  @db.Uuid
+  metadata       Json     @default("{}")
+  previousHash   String   @default("") @db.VarChar(64)
+  hash           String   @db.VarChar(64)
+  occurredAt     DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("IncidentTimelineActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, incidentId, occurredAt])
+  @@map("incident_timeline")
+}
+
+model IncidentTask {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @db.Uuid
+  incidentId     String             @db.Uuid
+  title          String             @db.VarChar(240)
+  description    String             @default("") @db.Text
+  ownerId        String?            @db.Uuid
+  priority       IncidentPriority   @default(P3)
+  dueAt          DateTime?
+  status         IncidentTaskStatus @default(PENDING)
+  completionEvidence String         @default("") @db.Text
+  createdById    String?            @db.Uuid
+  completedAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  owner        User?        @relation("IncidentTaskOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdBy    User?        @relation("IncidentTaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, incidentId, status])
+  @@map("incident_tasks")
+}
+
+model IncidentStatusHistory {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  incidentId     String         @db.Uuid
+  fromStatus     IncidentStatus?
+  toStatus       IncidentStatus
+  reason         String         @default("") @db.Text
+  actorId        String?        @db.Uuid
+  createdAt      DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("IncidentStatusActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, incidentId, createdAt])
+  @@map("incident_status_history")
+}
+
+model IncidentSlaPolicy {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  priority       IncidentPriority
+  ackMinutes     Int
+  resolveMinutes Int
+  enabled        Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, priority])
+  @@map("incident_sla_policies")
+}
+
+model IncidentReport {
+  id             String               @id @default(uuid()) @db.Uuid
+  organizationId String               @db.Uuid
+  incidentId     String               @db.Uuid
+  status         IncidentReportStatus @default(DRAFT)
+  executiveSummary String             @default("") @db.Text
+  content        Json                 @default("{}")
+  createdById    String?              @db.Uuid
+  reviewedById   String?              @db.Uuid
+  reviewedAt     DateTime?
+  approvedById   String?              @db.Uuid
+  approvedAt     DateTime?
+  finalizedAt    DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("IncidentReportCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  reviewedBy   User?        @relation("IncidentReportReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  approvedBy   User?        @relation("IncidentReportApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, incidentId, createdAt])
+  @@map("incident_reports")
+}
+
+model IncidentNotification {
+  id             String                     @id @default(uuid()) @db.Uuid
+  organizationId String                     @db.Uuid
+  incidentId     String?                    @db.Uuid
+  channel        IncidentNotificationChannel
+  event          String                     @db.VarChar(64)
+  recipient      String                     @default("") @db.VarChar(320)
+  status         IncidentNotificationStatus @default(PENDING)
+  attempts       Int                        @default(0)
+  lastError      String                     @default("") @db.VarChar(500)
+  dedupeKey      String                     @db.VarChar(320)
+  payload        Json                       @default("{}")
+  sentAt         DateTime?
+  createdAt      DateTime                   @default(now())
+  updatedAt      DateTime                   @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident?    @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, dedupeKey])
+  @@index([organizationId, incidentId, createdAt])
+  @@index([organizationId, status])
+  @@map("incident_notifications")
+}
+
+model IncidentRelation {
+  id                String              @id @default(uuid()) @db.Uuid
+  organizationId    String              @db.Uuid
+  incidentId        String              @db.Uuid
+  relatedIncidentId String              @db.Uuid
+  relationType      IncidentRelationType @default(LINK)
+  reason            String              @default("") @db.VarChar(500)
+  createdById       String?             @db.Uuid
+  createdAt         DateTime            @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation("IncidentRelationSource", fields: [incidentId], references: [id], onDelete: Cascade)
+  related      Incident     @relation("IncidentRelationTarget", fields: [relatedIncidentId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("IncidentRelationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, incidentId, relatedIncidentId, relationType])
+  @@index([organizationId, relatedIncidentId])
+  @@map("incident_relations")
+}
+
+model IncidentEventLink {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @db.Uuid
+  incidentId      String   @db.Uuid
+  securityEventId String   @db.Uuid
+  createdById     String?  @db.Uuid
+  createdAt       DateTime @default(now())
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident      Incident      @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  securityEvent SecurityEvent @relation(fields: [securityEventId], references: [id], onDelete: Cascade)
+  createdBy     User?         @relation("IncidentEventLinkCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, incidentId, securityEventId])
+  @@index([organizationId, securityEventId])
+  @@map("incident_event_links")
+}
+
+model IncidentEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  incidentId     String   @db.Uuid
+  type           String   @db.VarChar(64)
+  message        String   @db.Text
+  actorId        String?  @db.Uuid
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  incident     Incident     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("IncidentEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([incidentId, createdAt])
+  @@map("incident_events")
+}
+
+model Notification {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  userId         String?   @db.Uuid
+  type           String    @default("system") @db.VarChar(64)
+  title          String    @db.VarChar(240)
+  body           String    @default("") @db.Text
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, userId, readAt])
+  @@map("notifications")
+}
+
+model Subscription {
+  id                 String             @id @default(uuid()) @db.Uuid
+  organizationId     String             @unique @db.Uuid
+  plan               String             @default("Trial") @db.VarChar(64)
+  status             SubscriptionStatus @default(TRIALING)
+  seats              Int                @default(5)
+  pricePerSeatCents  Int                @default(0)
+  currency           String             @default("USD") @db.VarChar(8)
+  currentPeriodStart DateTime           @default(now())
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd  Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model UsageRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  metric         String   @db.VarChar(64)
+  quantity       Int      @default(0)
+  periodStart    DateTime
+  periodEnd      DateTime
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, metric, periodStart])
+  @@index([organizationId, periodStart])
+  @@map("usage_records")
+}
+
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  number         String        @db.VarChar(64)
+  amountCents    Int           @default(0)
+  currency       String        @default("USD") @db.VarChar(8)
+  status         InvoiceStatus @default(DUE)
+  issuedAt       DateTime      @default(now())
+  dueAt          DateTime?
+  paidAt         DateTime?
+  createdAt      DateTime      @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, number])
+  @@index([organizationId, status])
+  @@map("invoices")
+}
+
+model ApiKey {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  name           String    @db.VarChar(160)
+  prefix         String    @unique @db.VarChar(32)
+  keyHash        String    @db.VarChar(128)
+  scopes         String[]  @default([])
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdById    String?   @db.Uuid
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, revokedAt])
+  @@map("api_keys")
+}
+
+model Integration {
+  id             String            @id @default(uuid()) @db.Uuid
+  organizationId String            @db.Uuid
+  provider       String            @db.VarChar(64)
+  name           String            @db.VarChar(160)
+  status         IntegrationStatus @default(NOT_CONNECTED)
+  config         Json              @default("{}")
+  lastSyncAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider])
+  @@map("integrations")
+}
+
+model Report {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  websiteId      String?      @db.Uuid
+  name           String       @db.VarChar(160)
+  format         ReportFormat @default(PDF)
+  status         ReportStatus @default(GENERATING)
+  scope          ReportScope  @default(ORGANIZATION)
+  environment    EnvironmentType?
+  rangeStart     DateTime
+  rangeEnd       DateTime
+  filters        Json         @default("{}")
+  summary        Json         @default("{}")
+  rowCount       Int          @default(0)
+  /// Non-null when this row is an executive report produced by the Phase 14
+  /// executive module. Security report listings filter these out.
+  executiveTemplate ExecutiveReportTemplate?
+  generatedAt    DateTime?
+  createdById    String?      @db.Uuid
+  createdAt      DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, scope])
+  @@index([organizationId, websiteId])
+  @@index([organizationId, executiveTemplate])
+  @@map("reports")
+}
+
+/// One organization-tracked control for a compliance framework. Evidence is a
+/// link plus notes supplied by the organization; ShieldX does not verify it.
+model ComplianceControl {
+  id                String                  @id @default(uuid()) @db.Uuid
+  organizationId    String                  @db.Uuid
+  framework         ComplianceFramework
+  code              String                  @db.VarChar(32)
+  title             String                  @db.VarChar(240)
+  description       String                  @default("") @db.Text
+  status            ComplianceControlStatus @default(NOT_ASSESSED)
+  ownerId           String?                 @db.Uuid
+  ownerName         String                  @default("") @db.VarChar(200)
+  evidenceUrl       String?                 @db.VarChar(1000)
+  evidenceNotes     String                  @default("") @db.Text
+  evidenceUpdatedAt DateTime?
+  lastReviewedAt    DateTime?
+  nextReviewAt      DateTime?
+  createdById       String?                 @db.Uuid
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, framework, code])
+  @@index([organizationId, framework])
+  @@index([organizationId, status])
+  @@map("compliance_controls")
+}
+
+model BotPolicy {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @db.Uuid
+  websiteId        String?   @db.Uuid
+  name             String    @db.VarChar(160)
+  description      String    @default("") @db.VarChar(500)
+  category         String    @default("automation") @db.VarChar(64)
+  action           BotAction @default(CHALLENGE)
+  userAgentPattern String    @default("") @db.VarChar(500)
+  pathPattern      String    @default("*") @db.VarChar(500)
+  score            Int       @default(30)
+  priority         Int       @default(100)
+  enabled          Boolean   @default(true)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, enabled])
+  @@index([organizationId, websiteId])
+  @@index([organizationId, priority])
+  @@map("bot_policies")
+}
+
+model BotSource {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @db.Uuid
+  websiteId        String?   @db.Uuid
+  name             String    @db.VarChar(160)
+  category         String    @default("unverified") @db.VarChar(64)
+  userAgentPattern String    @default("") @db.VarChar(500)
+  /// Published crawler ranges. Empty means the source is unverifiable and is
+  /// never treated as a verified crawler.
+  ipRanges         Json      @default("[]")
+  verifyMode       String    @default("published_ranges") @db.VarChar(32)
+  action           BotAction @default(ALLOW)
+  reputation       Int       @default(50)
+  verified         Boolean   @default(false)
+  lastSeenAt       DateTime?
+  lastVerifiedAt   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, category])
+  @@index([organizationId, websiteId])
+  @@map("bot_sources")
+}
+
+/// Customer-approved automation, false-positive overrides and partner
+/// exceptions. Exceptions are evaluated before suspicion scoring and always
+/// produce an ALLOW with an auditable reason.
+model BotException {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  websiteId      String?   @db.Uuid
+  name           String    @db.VarChar(160)
+  matchType      String    @default("IP") @db.VarChar(32)
+  value          String    @db.VarChar(500)
+  reason         String    @default("") @db.VarChar(500)
+  enabled        Boolean   @default(true)
+  expiresAt      DateTime?
+  createdById    String?   @db.Uuid
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, matchType, value])
+  @@index([organizationId, enabled])
+  @@index([organizationId, websiteId])
+  @@map("bot_exceptions")
+}
+
+/// A threat-feed integration. Feed data is cached in PostgreSQL for the
+/// control plane and snapshotted for the gateway; the gateway never calls a
+/// feed provider on the request path.
+model ThreatFeed {
+  id               String           @id @default(uuid()) @db.Uuid
+  organizationId   String           @db.Uuid
+  name             String           @db.VarChar(160)
+  provider         String           @default("simulated") @db.VarChar(120)
+  kind             String           @default("simulated") @db.VarChar(32)
+  description      String           @default("") @db.VarChar(500)
+  status           ThreatFeedStatus @default(ACTIVE)
+  enabled          Boolean          @default(true)
+  freshnessSeconds Int              @default(86400)
+  lastRefreshedAt  DateTime?
+  simulated        Boolean          @default(true)
+  createdById      String?          @db.Uuid
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  indicators   ThreatIndicator[]
+
+  @@index([organizationId, enabled])
+  @@index([organizationId, status])
+  @@map("threat_feeds")
+}
+
+model ThreatIndicator {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  feedId         String?             @db.Uuid
+  type           ThreatIndicatorType
+  value          String              @db.VarChar(500)
+  severity       EventSeverity       @default(MEDIUM)
+  confidence     Int                 @default(50)
+  source         String              @default("") @db.VarChar(120)
+  description    String              @default("") @db.VarChar(500)
+  enabled        Boolean             @default(true)
+  expiresAt      DateTime?
+  lastSeenAt     DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  feed         ThreatFeed?  @relation(fields: [feedId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, type, value])
+  @@index([organizationId, enabled])
+  @@index([organizationId, type])
+  @@index([organizationId, expiresAt])
+  @@map("threat_indicators")
+}
+
+/// Imported OpenAPI document. The raw document is retained so operators can
+/// re-validate and diff versions; it is control-plane data only and is never
+/// shipped into the gateway snapshot.
+model ApiSpecification {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  websiteId      String?  @db.Uuid
+  name           String   @db.VarChar(160)
+  version        String   @default("1.0.0") @db.VarChar(32)
+  format         String   @default("openapi-json") @db.VarChar(32)
+  endpointCount  Int      @default(0)
+  contentHash    String   @db.VarChar(128)
+  document       Json     @default("{}")
+  simulated      Boolean  @default(true)
+  importedById   String?  @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?      @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  endpoints    ApiEndpoint[]
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, websiteId])
+  @@map("api_specifications")
+}
+
+/// One documented API operation. `schemaStatus` reflects the last import or
+/// validation result; request/response schemas are bounded, redacted field
+/// descriptors rather than captured payloads.
+model ApiEndpoint {
+  id              String          @id @default(uuid()) @db.Uuid
+  organizationId  String          @db.Uuid
+  websiteId       String?         @db.Uuid
+  specificationId String?         @db.Uuid
+  method          String          @db.VarChar(16)
+  path            String          @db.VarChar(500)
+  name            String          @default("") @db.VarChar(200)
+  description     String          @default("") @db.VarChar(500)
+  version         String          @default("v1") @db.VarChar(32)
+  operationId     String          @default("") @db.VarChar(200)
+  authRequired    Boolean         @default(true)
+  rateLimited     Boolean         @default(false)
+  sensitive       Boolean         @default(false)
+  enabled         Boolean         @default(true)
+  schemaStatus    ApiSchemaStatus @default(UNKNOWN)
+  requestSchema   Json            @default("{}")
+  responseSchema  Json            @default("{}")
+  tags            String[]        @default([])
+  requestCount    Int             @default(0)
+  errorCount      Int             @default(0)
+  lastStatus      Int?
+  lastSeenAt      DateTime?
+  firstSeenAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  organization  Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website       Website?          @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  specification ApiSpecification? @relation(fields: [specificationId], references: [id], onDelete: SetNull)
+  findings      ApiFinding[]
+
+  @@unique([organizationId, method, path, version])
+  @@index([organizationId, path])
+  @@index([organizationId, websiteId])
+  @@index([organizationId, sensitive])
+  @@map("api_endpoints")
+}
+
+/// Organization-level API security configuration. The gateway receives a
+/// validated copy through the policy snapshot.
+model ApiPolicy {
+  id                     String        @id @default(uuid()) @db.Uuid
+  organizationId         String        @unique @db.Uuid
+  enabled                Boolean       @default(true)
+  mode                   ApiPolicyMode @default(MONITOR)
+  schemaValidation       Boolean       @default(true)
+  schemaAction           ApiAction     @default(LOG)
+  authAnomaly            Boolean       @default(true)
+  authThreshold          Int           @default(10)
+  authWindowSeconds      Int           @default(300)
+  authAction             ApiAction     @default(LOG)
+  excessiveRequests      Boolean       @default(true)
+  excessiveThreshold     Int           @default(600)
+  excessiveWindowSeconds Int           @default(60)
+  excessiveAction        ApiAction     @default(BLOCK)
+  apiKeyAbuse            Boolean       @default(true)
+  apiKeyThreshold        Int           @default(300)
+  apiKeyWindowSeconds    Int           @default(60)
+  apiKeyMaxRoutes        Int           @default(20)
+  apiKeyAction           ApiAction     @default(BLOCK)
+  sensitiveMonitoring    Boolean       @default(true)
+  sensitiveAction        ApiAction     @default(LOG)
+  versionMonitoring      Boolean       @default(true)
+  versionAction          ApiAction     @default(LOG)
+  responsePatterns       Boolean       @default(true)
+  responseErrorRate      Int           @default(50)
+  responseMinRequests    Int           @default(20)
+  responseWindowSeconds  Int           @default(300)
+  bodyInspectionEnabled  Boolean       @default(true)
+  maxBodyBytes           Int           @default(65536)
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("api_policies")
+}
+
+/// Per-route request limit. These are API-specific limits layered on top of the
+/// generic Phase 8 rate limits so a route can have a tighter budget.
+model ApiRouteLimit {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  websiteId      String?   @db.Uuid
+  method         String    @default("*") @db.VarChar(16)
+  pathPattern    String    @db.VarChar(500)
+  threshold      Int       @default(100)
+  windowSeconds  Int       @default(60)
+  action         ApiAction @default(BLOCK)
+  keySource      String    @default("IP") @db.VarChar(32)
+  priority       Int       @default(100)
+  enabled        Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, enabled])
+  @@index([organizationId, websiteId])
+  @@map("api_route_limits")
+}
+
+/// A deduplicated API security finding. Evidence is bounded metadata only; raw
+/// headers, API keys and bodies are never persisted.
+model ApiFinding {
+  id              String           @id @default(uuid()) @db.Uuid
+  organizationId  String           @db.Uuid
+  websiteId       String?          @db.Uuid
+  endpointId      String?          @db.Uuid
+  specificationId String?          @db.Uuid
+  dedupeKey       String           @db.VarChar(320)
+  type            ApiFindingType
+  severity        EventSeverity    @default(MEDIUM)
+  status          ApiFindingStatus @default(OPEN)
+  title           String           @db.VarChar(240)
+  description     String           @default("") @db.Text
+  evidence        Json             @default("{}")
+  occurrenceCount Int              @default(1)
+  firstSeenAt     DateTime         @default(now())
+  lastSeenAt      DateTime         @default(now())
+  lastEventId     String?          @db.Uuid
+  acknowledgedAt  DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  endpoint     ApiEndpoint? @relation(fields: [endpointId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, dedupeKey])
+  @@index([organizationId, status])
+  @@index([organizationId, type])
+  @@index([organizationId, lastSeenAt])
+  @@map("api_findings")
+}
+
+model SecurityEvent {
+  id             String        @id @default(uuid()) @db.Uuid
+  eventId        String        @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  websiteId      String?       @db.Uuid
+  occurredAt     DateTime
+  receivedAt     DateTime      @default(now())
+  requestId      String        @default("") @db.VarChar(128)
+  gatewayId      String        @default("") @db.VarChar(128)
+  schemaVersion  Int           @default(2)
+  sourceIp       String        @db.VarChar(45)
+  country        String        @default("Unknown") @db.VarChar(64)
+  method         String        @db.VarChar(16)
+  path           String        @db.VarChar(2048)
+  statusCode     Int
+  ruleId         String        @db.VarChar(128)
+  category       String        @default("Uncategorized") @db.VarChar(120)
+  userAgent      String        @default("") @db.VarChar(512)
+  action         EventAction
+  severity       EventSeverity
+  simulated      Boolean       @default(false)
+  metadata       Json          @default("{}")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  incidentLinks IncidentEventLink[]
+
+  @@unique([organizationId, eventId])
+  @@index([organizationId, occurredAt])
+  @@index([organizationId, websiteId, occurredAt])
+  @@index([organizationId, requestId])
+  @@index([organizationId, gatewayId])
+  @@index([organizationId, severity])
+  @@index([organizationId, action])
+  @@index([organizationId, ruleId])
+  @@index([organizationId, category])
+  @@map("security_events")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  actorId        String?  @db.Uuid
+  action         String   @db.VarChar(128)
+  resourceType   String   @db.VarChar(128)
+  resourceId     String?  @db.VarChar(128)
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, resourceType, resourceId])
+  @@map("audit_logs")
+}
+
+/// Phase 12: durable record of one AI analysis. The AI service is stateless;
+/// the control plane persists validated output and the token/cost estimates it
+/// returns. Findings remain advisory and never auto-apply policy.
+enum AiAnalysisKind {
+  INCIDENT_ANALYSIS
+  CLASSIFICATION
+  CORRELATION
+  TIMELINE
+  DAILY_REPORT
+  QUERY
+}
+
+enum AiAnalysisStatus {
+  COMPLETED
+  INSUFFICIENT_EVIDENCE
+  FAILED
+}
+
+enum AiRecommendationAction {
+  MONITOR
+  BLOCK_TEMPORARY
+  ADD_RATE_LIMIT
+  ENABLE_CHALLENGE
+  TUNE_RULE
+  REVIEW_RULE
+  INVESTIGATE
+  NO_ACTION
+}
+
+/// A recommendation starts pending approval. Approval records a human decision
+/// only; it does not apply any gateway policy automatically.
+enum AiRecommendationStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+model AiAnalysis {
+  id                     String           @id @default(uuid()) @db.Uuid
+  organizationId         String           @db.Uuid
+  websiteId              String?          @db.Uuid
+  incidentId             String?          @db.Uuid
+  kind                   AiAnalysisKind
+  status                 AiAnalysisStatus
+  summary                String           @db.Text
+  answer                 String?          @db.Text
+  confidence             Float            @default(0)
+  severity               EventSeverity?
+  falsePositiveVerdict   String?          @db.VarChar(32)
+  classifications        Json             @default("[]")
+  severityRecommendation Json?
+  rootCauses             Json             @default("[]")
+  falsePositive          Json?
+  timeline               Json             @default("[]")
+  evidence               Json             @default("[]")
+  missingEvidence        Json             @default("[]")
+  caveats                Json             @default("[]")
+  injectionSignals       Json             @default("[]")
+  redactionCount         Int              @default(0)
+  simulated              Boolean          @default(true)
+  provider               String           @db.VarChar(64)
+  model                  String           @db.VarChar(128)
+  inputTokens            Int              @default(0)
+  outputTokens           Int              @default(0)
+  costUsd                Decimal          @default(0) @db.Decimal(12, 6)
+  requestedById          String?          @db.Uuid
+  createdAt              DateTime         @default(now())
+
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  recommendations AiRecommendation[]
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, kind])
+  @@index([organizationId, status])
+  @@index([organizationId, websiteId, createdAt])
+  @@index([organizationId, incidentId])
+  @@map("ai_analyses")
+}
+
+model AiRecommendation {
+  id              String                 @id @default(uuid()) @db.Uuid
+  organizationId  String                 @db.Uuid
+  analysisId      String                 @db.Uuid
+  action          AiRecommendationAction
+  targetType      String                 @default("NONE") @db.VarChar(32)
+  targetRef       String                 @default("") @db.VarChar(128)
+  title           String                 @db.VarChar(240)
+  rationale       String                 @default("") @db.Text
+  priority        String                 @default("medium") @db.VarChar(16)
+  confidence      Float                  @default(0)
+  evidenceIds     Json                   @default("[]")
+  status          AiRecommendationStatus @default(PENDING_APPROVAL)
+  advisoryOnly    Boolean                @default(true)
+  policyValidated Boolean                @default(false)
+  policyIssues    Json                   @default("[]")
+  reviewedById    String?                @db.Uuid
+  reviewedAt      DateTime?
+  decisionNote    String                 @default("") @db.Text
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  analysis     AiAnalysis   @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@index([organizationId, analysisId])
+  @@index([organizationId, createdAt])
+  @@map("ai_recommendations")
+}
+
+// ---------------------------------------------------------------------------
+// Security Health Score (Phase 15)
+//
+// Snapshots store the evidence-based result of the scoring engine at a point in
+// time. Category and factor rows preserve the explanation behind every score so
+// historical figures remain reproducible when the methodology version changes.
+// No secrets or raw request logs are stored here: evidence references are
+// bounded metadata only.
+// ---------------------------------------------------------------------------
+
+model SecurityScoreSnapshot {
+  id                String               @id @default(uuid()) @db.Uuid
+  organizationId    String               @db.Uuid
+  websiteId         String?              @db.Uuid
+  environment       EnvironmentType?
+  scope             SecurityScoreScope   @default(ORGANIZATION)
+  status            SecurityScoreStatus  @default(INSUFFICIENT_DATA)
+  score             Float?
+  posture           SecurityPosture?
+  coveragePercent   Float                @default(0)
+  minimumCoverage   Float                @default(50)
+  totalWeight       Int                  @default(100)
+  connectedWeight   Int                  @default(0)
+  scoringVersion    String               @default("1.0.0") @db.VarChar(32)
+  trigger           SecurityScoreTrigger @default(REQUEST)
+  evidence          Json                 @default("{}")
+  reasons           Json                 @default("[]")
+  sourceUpdatedAt   DateTime?
+  calculatedAt      DateTime             @default(now())
+  createdById       String?              @db.Uuid
+  createdAt         DateTime             @default(now())
+
+  organization    Organization                   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website         Website?                       @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  categories      SecurityScoreCategory[]
+  factors         SecurityScoreFactor[]
+  recommendations SecurityScoreRecommendation[]
+
+  @@index([organizationId, calculatedAt])
+  @@index([organizationId, scope, calculatedAt])
+  @@index([organizationId, websiteId, calculatedAt])
+  @@index([organizationId, environment, calculatedAt])
+  @@map("security_score_snapshots")
+}
+
+model SecurityScoreCategory {
+  id               String                     @id @default(uuid()) @db.Uuid
+  snapshotId       String                     @db.Uuid
+  organizationId   String                     @db.Uuid
+  key              SecurityScoreCategoryKey
+  weight           Int                        @default(0)
+  connected        Boolean                    @default(false)
+  status           SecurityScoreStatus        @default(INSUFFICIENT_DATA)
+  score            Float?
+  coveragePercent  Float                      @default(0)
+  passedControls   Int                        @default(0)
+  failedControls   Int                        @default(0)
+  missingEvidence  Int                        @default(0)
+  staleEvidence    Int                        @default(0)
+  controls         Json                       @default("[]")
+  deductions       Json                       @default("[]")
+  evidence         Json                       @default("{}")
+  summary          String                     @default("") @db.Text
+  createdAt        DateTime                   @default(now())
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  snapshot     SecurityScoreSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@unique([snapshotId, key])
+  @@index([organizationId, key])
+  @@map("security_score_categories")
+}
+
+model SecurityScoreFactor {
+  id             String                   @id @default(uuid()) @db.Uuid
+  snapshotId     String                   @db.Uuid
+  organizationId String                   @db.Uuid
+  categoryKey    SecurityScoreCategoryKey
+  key            String                   @db.VarChar(320)
+  label          String                   @db.VarChar(240)
+  status         SecurityScoreFactorStatus @default(FAIL)
+  severity       EventSeverity?
+  pointsDeducted Float                    @default(0)
+  reason         String                   @default("") @db.Text
+  assetType      String                   @default("organization") @db.VarChar(32)
+  assetId        String?                  @db.Uuid
+  assetName      String                   @default("") @db.VarChar(320)
+  evidenceSource String                   @default("") @db.VarChar(160)
+  evidenceAt     DateTime?
+  metadata       Json                     @default("{}")
+  createdAt      DateTime                 @default(now())
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  snapshot     SecurityScoreSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@index([snapshotId, categoryKey])
+  @@index([organizationId, categoryKey, createdAt])
+  @@map("security_score_factors")
+}
+
+model SecurityScoringRule {
+  id             String                @id @default(uuid()) @db.Uuid
+  organizationId String                @db.Uuid
+  kind           SecurityScoreRuleKind
+  key            String                @db.VarChar(160)
+  categoryKey    SecurityScoreCategoryKey?
+  label          String                @db.VarChar(200)
+  description    String                @default("") @db.Text
+  weight         Int?
+  threshold      Float?
+  config         Json                  @default("{}")
+  enabled        Boolean               @default(true)
+  version        Int                   @default(1)
+  updatedById    String?               @db.Uuid
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key])
+  @@index([organizationId, kind])
+  @@map("security_scoring_rules")
+}
+
+model SecurityScoreRecommendation {
+  id                   String                          @id @default(uuid()) @db.Uuid
+  organizationId       String                          @db.Uuid
+  snapshotId           String                          @db.Uuid
+  dedupeKey            String                          @db.VarChar(320)
+  categoryKey          SecurityScoreCategoryKey
+  severity             EventSeverity                   @default(MEDIUM)
+  title                String                          @db.VarChar(240)
+  assetType            String                          @default("organization") @db.VarChar(32)
+  assetId              String?                         @db.Uuid
+  assetName            String                          @default("") @db.VarChar(320)
+  reason               String                          @default("") @db.Text
+  action               String                          @default("") @db.Text
+  owner                String                          @default("Security Operations") @db.VarChar(200)
+  status               SecurityScoreRecommendationStatus @default(OPEN)
+  estimatedImprovement Float?
+  evidence             Json                            @default("{}")
+  createdAt            DateTime                        @default(now())
+  updatedAt            DateTime                        @updatedAt
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  snapshot     SecurityScoreSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@unique([snapshotId, dedupeKey])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, severity, status])
+  @@map("security_score_recommendations")
+}

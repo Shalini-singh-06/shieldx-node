@@ -1,0 +1,10 @@
+{
+  "description": "Non-destructive reflected-XSS probe fixture for future detection tests",
+  "expectedActionInPhase1": "none (no inspection)",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/search",
+    "headers": { "accept": "text/html" },
+    "query": "q=%3Cscript%3Ealert('fixture')%3C%2Fscript%3E"
+  }
+}

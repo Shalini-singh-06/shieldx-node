@@ -1,0 +1,115 @@
+name: shieldx
+
+services:
+  postgres:
+    image: postgres:16.9-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-shieldx}
+      POSTGRES_USER: ${POSTGRES_USER:-shieldx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shieldx_local_only}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - shieldx-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - shieldx-redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+
+  control-api:
+    profiles: ['apps']
+    build:
+      context: .
+      dockerfile: apps/control-api/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
+      CONTROL_API_HOST: 0.0.0.0
+      CONTROL_API_PORT: 3000
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
+      TRUST_PROXY: ${TRUST_PROXY:-loopback}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shieldx}:${POSTGRES_PASSWORD:-shieldx_local_only}@postgres:5432/${POSTGRES_DB:-shieldx}?schema=public
+      REDIS_URL: redis://redis:6379/0
+      GATEWAY_INTERNAL_URL: http://gateway:8080
+      GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:-}
+    ports:
+      - '3000:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/health/live >/dev/null || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+  event-processor:
+    profiles: ['apps']
+    build:
+      context: .
+      dockerfile: apps/event-processor/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
+      EVENT_PROCESSOR_HOST: 0.0.0.0
+      EVENT_PROCESSOR_PORT: 3001
+      EVENT_QUEUE_KEY: ${EVENT_QUEUE_KEY:-shieldx:security-events}
+      EVENT_DEAD_LETTER_KEY: ${EVENT_DEAD_LETTER_KEY:-shieldx:security-events:dead-letter}
+      EVENT_QUEUE_BLOCK_SECONDS: ${EVENT_QUEUE_BLOCK_SECONDS:-5}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shieldx}:${POSTGRES_PASSWORD:-shieldx_local_only}@postgres:5432/${POSTGRES_DB:-shieldx}?schema=public
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - '3001:3001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3001/health/live >/dev/null || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+
+
+
+volumes:
+  shieldx-postgres:
+  shieldx-redis:

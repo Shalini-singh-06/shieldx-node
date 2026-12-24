@@ -1,0 +1,26 @@
+{
+  "name": "@shieldx/event-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Event bus, deduplication, ClickHouse storage and incident correlation for ShieldX",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-kinesis": "^3.1194.0",
+    "@shieldx/security-contracts": "0.1.0",
+    "ioredis": "5.11.1",
+    "kafkajs": "^2.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
+  }
+}

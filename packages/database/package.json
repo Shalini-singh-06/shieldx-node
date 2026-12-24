@@ -1,0 +1,26 @@
+{
+  "name": "@shieldx/database",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prisma schema, migrations and data-store clients",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "prisma"],
+  "scripts": {
+    "build": "prisma generate && tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prisma:generate": "prisma generate",
+    "migrate:dev": "dotenv -e ../../.env -- prisma migrate dev",
+    "migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "migrate:status": "dotenv -e ../../.env -- prisma migrate status",
+    "studio": "dotenv -e ../../.env -- prisma studio"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "@shieldx/shared-types": "0.1.0",
+    "ioredis": "5.11.1"
+  },
+  "devDependencies": {
+    "prisma": "6.19.3"
+  }
+}

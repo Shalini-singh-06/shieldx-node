@@ -1,0 +1,10 @@
+{
+  "description": "Non-destructive SQL-injection probe fixture for future detection tests",
+  "expectedActionInPhase1": "none (no inspection)",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/login",
+    "headers": { "content-type": "application/json" },
+    "body": "{\"username\":\"' OR '1'='1\",\"password\":\"fixture\"}"
+  }
+}
