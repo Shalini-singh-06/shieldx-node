@@ -6,12 +6,17 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-shieldx}
-      POSTGRES_USER: ${POSTGRES_USER:-shieldx}
+      # Admin/schema-owner role. Used for migrations only; never for runtime.
+      POSTGRES_USER: ${POSTGRES_USER:-shieldx_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shieldx_local_only}
+      # Non-superuser role the application services connect as, so RLS applies.
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-shieldx_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-shieldx_app_local_only}
     ports:
       - '${POSTGRES_PORT:-5432}:5432'
     volumes:
       - shieldx-postgres:/var/lib/postgresql/data
+      - ./docker/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/10-init-app-role.sh:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
       interval: 10s
@@ -53,7 +58,7 @@ services:
       CONTROL_API_PORT: 3000
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
       TRUST_PROXY: ${TRUST_PROXY:-loopback}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-shieldx}:${POSTGRES_PASSWORD:-shieldx_local_only}@postgres:5432/${POSTGRES_DB:-shieldx}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-shieldx_app}:${POSTGRES_APP_PASSWORD:-shieldx_app_local_only}@postgres:5432/${POSTGRES_DB:-shieldx}?schema=public
       REDIS_URL: redis://redis:6379/0
       GATEWAY_INTERNAL_URL: http://gateway:8080
       GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:-}
@@ -89,7 +94,7 @@ services:
       EVENT_QUEUE_KEY: ${EVENT_QUEUE_KEY:-shieldx:security-events}
       EVENT_DEAD_LETTER_KEY: ${EVENT_DEAD_LETTER_KEY:-shieldx:security-events:dead-letter}
       EVENT_QUEUE_BLOCK_SECONDS: ${EVENT_QUEUE_BLOCK_SECONDS:-5}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-shieldx}:${POSTGRES_PASSWORD:-shieldx_local_only}@postgres:5432/${POSTGRES_DB:-shieldx}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-shieldx_app}:${POSTGRES_APP_PASSWORD:-shieldx_app_local_only}@postgres:5432/${POSTGRES_DB:-shieldx}?schema=public
       REDIS_URL: redis://redis:6379/0
     ports:
       - '3001:3001'

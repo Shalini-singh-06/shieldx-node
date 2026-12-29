@@ -115,6 +115,61 @@ export const eventBusEnvSchema = z.object({
   AWS_ENDPOINT_URL: z.string().url().optional(),
 });
 
+const INSECURE_SECRET_MARKER = 'dev-only-insecure';
+
+interface ProductionSecretEnv {
+  APP_ENV: AppEnv;
+  AUTH_MFA_ENCRYPTION_KEY: string;
+  AUTH_TOKEN_PEPPER: string;
+  ONBOARDING_ORIGIN_CREDENTIAL_KEY: string;
+  EVENT_INGEST_TOKEN: string;
+  AUTH_EXPOSE_DEV_TOKENS: boolean;
+  AUTH_MFA_DISABLED: boolean;
+}
+
+/**
+ * The schema still ships development defaults so `APP_ENV=development` works
+ * out of the box, but a production deployment must never boot with a known
+ * default secret. Otherwise a missing env var silently makes session hashes
+ * forgeable, MFA seeds decryptable, evidence links forgeable and gateway event
+ * ingestion injectable.
+ */
+function assertProductionSecrets(env: ProductionSecretEnv, ctx: z.RefinementCtx): void {
+  if (env.APP_ENV !== 'production') {
+    return;
+  }
+  const secretKeys = [
+    'AUTH_MFA_ENCRYPTION_KEY',
+    'AUTH_TOKEN_PEPPER',
+    'ONBOARDING_ORIGIN_CREDENTIAL_KEY',
+    'EVENT_INGEST_TOKEN',
+  ] as const;
+  for (const key of secretKeys) {
+    const value = env[key];
+    if (!value || value.includes(INSECURE_SECRET_MARKER)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `${key} must be set to a real secret when APP_ENV=production`,
+      });
+    }
+  }
+  if (env.AUTH_EXPOSE_DEV_TOKENS) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['AUTH_EXPOSE_DEV_TOKENS'],
+      message: 'AUTH_EXPOSE_DEV_TOKENS must be false when APP_ENV=production',
+    });
+  }
+  if (env.AUTH_MFA_DISABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['AUTH_MFA_DISABLED'],
+      message: 'AUTH_MFA_DISABLED must be false when APP_ENV=production',
+    });
+  }
+}
+
 export const controlApiEnvSchema = datastoreEnvSchema.extend({
   CONTROL_API_HOST: z.string().min(1).default('0.0.0.0'),
   CONTROL_API_PORT: portSchema(3000),
@@ -311,7 +366,7 @@ export const controlApiEnvSchema = datastoreEnvSchema.extend({
     .min(7)
     .max(3_650)
     .default(7),
-}).merge(eventBusEnvSchema);
+}).merge(eventBusEnvSchema).superRefine(assertProductionSecrets);
 
 export const eventProcessorEnvSchema = datastoreEnvSchema.extend({
   EVENT_PROCESSOR_HOST: z.string().min(1).default('0.0.0.0'),

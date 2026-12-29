@@ -6,6 +6,7 @@ import { createHttpLogger } from '@shieldx/observability';
 import type { Logger } from 'pino';
 import { AppModule } from './app.module';
 import { configureApplication } from './app.setup';
+import { DatabaseService } from './database/database.service';
 import { APP_LOGGER } from './logging/logger.provider';
 import { PinoLoggerService } from './logging/pino-logger.service';
 
@@ -18,6 +19,18 @@ async function bootstrap(): Promise<void> {
   app.use(createHttpLogger(logger));
   configureApplication(app, config);
   app.enableShutdownHooks();
+
+  const database = app.get(DatabaseService);
+  const rls = await database.verifyRowLevelSecurity();
+  if (!rls.compliant) {
+    const message = `Tenant isolation is degraded: ${rls.reason}`;
+    if ((config.get<string>('APP_ENV') ?? 'development') === 'production') {
+      throw new Error(`${message}. Connect as the non-superuser application role.`);
+    }
+    logger.warn({ databaseRole: rls.role }, message);
+  } else {
+    logger.info({ databaseRole: rls.role }, 'Row-level security role verified');
+  }
 
   const host = config.get<string>('CONTROL_API_HOST') ?? '0.0.0.0';
   const port = config.get<number>('CONTROL_API_PORT') ?? 3000;

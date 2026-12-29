@@ -203,11 +203,21 @@ describe('Phase 3 authentication, authorization and tenant isolation', () => {
       .expect(403)
       .expect(({ body }) => expect(body.error.code).toBe('EMAIL_NOT_VERIFIED'));
 
-    await request(server()).post('/api/auth/register').send({
-      email: ownerA.email,
-      displayName: ownerA.displayName,
-      password: PASSWORD,
-    }).expect(409);
+    // A duplicate registration must look identical to a fresh one: same 201,
+    // same body shape, and no second verification token for the real owner.
+    await request(server())
+      .post('/api/auth/register')
+      .send({
+        email: ownerA.email,
+        displayName: ownerA.displayName,
+        password: PASSWORD,
+      })
+      .expect(201)
+      .expect(({ body }) => {
+        expect(body.verificationRequired).toBe(true);
+        expect(body.user.email).toBe(ownerA.email);
+        expect(body.devToken).toBeUndefined();
+      });
 
     await request(server())
       .post('/api/auth/email/verify')

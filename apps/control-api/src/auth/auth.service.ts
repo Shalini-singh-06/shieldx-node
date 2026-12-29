@@ -142,17 +142,28 @@ export class AuthService {
   async register(
     input: RegisterInput,
     meta: RequestMeta,
-  ): Promise<{ user: PublicUser; verificationRequired: true; devToken?: string }> {
+  ): Promise<{ user: { email: string }; verificationRequired: true; devToken?: string }> {
     const existing = await this.database.client.user.findUnique({
       where: { email: input.email },
       select: { id: true },
     });
     if (existing) {
-      throw new AppException(
-        'EMAIL_ALREADY_REGISTERED',
-        'An account with this email already exists',
-        409,
+      // Anti-enumeration: a duplicate registration must be indistinguishable
+      // from a fresh one. The caller always receives the same shape, status and
+      // "verify your email" instruction; only the real owner's inbox is told
+      // that the address is already registered. No second verification token is
+      // issued for an existing account.
+      // Hash the submitted password anyway so the duplicate path costs roughly
+      // the same as a fresh registration and cannot be told apart by timing.
+      await hashPassword(input.password);
+      this.logger.info(
+        { ip: meta.ipAddress },
+        'Registration attempted for an already registered email',
       );
+      return {
+        user: { email: input.email },
+        verificationRequired: true,
+      };
     }
 
     const passwordHash = await hashPassword(input.password);
@@ -173,7 +184,7 @@ export class AuthService {
       'Account registered; email verification required',
     );
     return {
-      user: toPublicUser(user),
+      user: { email: user.email },
       verificationRequired: true,
       ...this.devToken('email_verification', token),
     };
@@ -644,10 +655,24 @@ export class AuthService {
 
   private async assertNotThrottled(email: string, ipAddress: string | null): Promise<void> {
     const since = new Date(Date.now() - this.loginWindowMs);
-    const [byEmail, byIp] = await Promise.all([
-      this.database.client.loginAudit.count({
-        where: { email, outcome: 'FAILED_PASSWORD', createdAt: { gte: since } },
-      }),
+    // Lock out the (email, IP) pair rather than the email alone. Keying the
+    // counter on the email only let an attacker from any address lock a known
+    // user out of their own account by submitting five wrong passwords. The
+    // per-address budget still limits a single source, and the pair budget
+    // limits brute force against one account from that source.
+    const [byEmailAndIp, byIp] = await Promise.all([
+      ipAddress
+        ? this.database.client.loginAudit.count({
+            where: {
+              email,
+              ipAddress,
+              outcome: 'FAILED_PASSWORD',
+              createdAt: { gte: since },
+            },
+          })
+        : this.database.client.loginAudit.count({
+            where: { email, outcome: 'FAILED_PASSWORD', createdAt: { gte: since } },
+          }),
       ipAddress
         ? this.database.client.loginAudit.count({
             where: {
@@ -658,7 +683,7 @@ export class AuthService {
           })
         : Promise.resolve(0),
     ]);
-    if (byEmail >= this.loginMaxFailures || byIp >= this.loginMaxIpFailures) {
+    if (byEmailAndIp >= this.loginMaxFailures || byIp >= this.loginMaxIpFailures) {
       await this.database.client.loginAudit.create({
         data: {
           email,
@@ -669,7 +694,7 @@ export class AuthService {
       this.logger.warn(
         {
           security_signal: SECURITY_SIGNALS.authLockout,
-          failedInWindow: byEmail,
+          failedForAccountFromIpInWindow: byEmailAndIp,
           failedFromIpInWindow: byIp,
           ipAddress,
         },
@@ -720,19 +745,39 @@ export class AuthService {
   }
 
   private async consumeAuthToken(token: string, purpose: AuthTokenPurpose) {
-    const record = await this.database.client.authToken.findUnique({
-      where: { tokenHash: this.hash(token) },
+    const tokenHash = this.hash(token);
+    const now = new Date();
+    // Single-statement consume: the WHERE clause carries every security
+    // condition, so two concurrent requests can never both observe the token as
+    // unused. A find-then-update pair raced here and let one reset token be
+    // redeemed several times.
+    const consumed = await this.database.client.authToken.updateMany({
+      where: {
+        tokenHash,
+        purpose,
+        consumedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { consumedAt: now },
     });
-    if (!record || record.purpose !== purpose || record.consumedAt) {
+    if (consumed.count !== 1) {
+      const record = await this.database.client.authToken.findUnique({
+        where: { tokenHash },
+      });
+      if (!record || record.purpose !== purpose || record.consumedAt) {
+        throw errors.tokenInvalid();
+      }
+      if (record.expiresAt.getTime() <= Date.now()) {
+        throw new AppException('TOKEN_EXPIRED', 'Token has expired', 400);
+      }
       throw errors.tokenInvalid();
     }
-    if (record.expiresAt.getTime() <= Date.now()) {
-      throw new AppException('TOKEN_EXPIRED', 'Token has expired', 400);
-    }
-    await this.database.client.authToken.update({
-      where: { id: record.id },
-      data: { consumedAt: new Date() },
+    const record = await this.database.client.authToken.findUnique({
+      where: { tokenHash },
     });
+    if (!record || record.consumedAt === null) {
+      throw errors.tokenInvalid();
+    }
     return record;
   }
 

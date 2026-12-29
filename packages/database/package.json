@@ -10,10 +10,10 @@
     "build": "prisma generate && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prisma:generate": "prisma generate",
-    "migrate:dev": "dotenv -e ../../.env -- prisma migrate dev",
-    "migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
-    "migrate:status": "dotenv -e ../../.env -- prisma migrate status",
-    "studio": "dotenv -e ../../.env -- prisma studio"
+    "migrate:dev": "node scripts/prisma.mjs migrate dev",
+    "migrate:deploy": "node scripts/prisma.mjs migrate deploy",
+    "migrate:status": "node scripts/prisma.mjs migrate status",
+    "studio": "node scripts/prisma.mjs studio"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
