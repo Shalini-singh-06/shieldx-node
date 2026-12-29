@@ -189,6 +189,17 @@ export const securityEventV2Schema = z.object({
   method: httpMethodSchema.optional(),
   path: z.string().min(1).max(2048).optional(),
   statusCode: z.number().int().min(100).max(599).optional(),
+  /**
+   * Phase 17: the source's own short explanation for the reported action.
+   * Absent means the source did not report one, never "no reason occurred".
+   */
+  actionReason: z.string().trim().min(1).max(500).optional(),
+  /** When the response was completed, if the producer measured it. */
+  responseAt: z.string().datetime({ offset: true }).optional(),
+  /** Observed request duration in milliseconds, if measured by the producer. */
+  durationMs: z.number().int().min(0).max(600_000).optional(),
+  /** Service that produced the response, if the producer knows it. */
+  respondingService: z.string().trim().min(1).max(160).optional(),
   metadata: eventMetadataSchema,
 });
 export type SecurityEventV2 = z.infer<typeof securityEventV2Schema>;

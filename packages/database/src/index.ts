@@ -1,6 +1,7 @@
 export * from './client';
 export * from './redis';
 export {
+  ActivityAction,
   AiAnalysisKind,
   AiAnalysisStatus,
   AiRecommendationAction,
