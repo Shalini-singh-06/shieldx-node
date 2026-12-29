@@ -53,6 +53,8 @@ enum ActivityAction {
   ALLOWED
   BLOCKED
   REPORTED
+  CHALLENGED
+  LOGGED
   UNKNOWN
 }
 
@@ -2366,6 +2368,9 @@ model ActivityLog {
   responseAt        DateTime?
   durationMs        Int?
   statusCode        Int?
+  sourceIp          String?        @db.VarChar(45)
+  severity          EventSeverity?
+  ruleId            String?        @db.VarChar(128)
   action            ActivityAction @default(UNKNOWN)
   actionReason      String?        @db.VarChar(500)
   respondingService String?        @db.VarChar(160)
@@ -2381,6 +2386,7 @@ model ActivityLog {
   @@index([organizationId, websiteId, requestAt])
   @@index([organizationId, statusCode])
   @@index([organizationId, action])
+  @@index([organizationId, severity])
   @@index([organizationId, dataSource])
   @@index([organizationId, requestId])
   @@map("activity_logs")

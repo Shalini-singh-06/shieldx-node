@@ -112,8 +112,9 @@ export function toActivityAction(action: SecurityEventV2['action']): ActivityAct
     case 'block':
       return ActivityAction.BLOCKED;
     case 'challenge':
+      return ActivityAction.CHALLENGED;
     case 'log':
-      return ActivityAction.REPORTED;
+      return ActivityAction.LOGGED;
     default:
       return ActivityAction.UNKNOWN;
   }
@@ -170,6 +171,9 @@ export function toActivityLogCreateInput(
     responseAt,
     durationMs,
     statusCode: event.statusCode ?? null,
+    sourceIp: event.sourceIp,
+    severity: toDbSeverity(event.severity),
+    ruleId: event.ruleId,
     action: toActivityAction(event.action),
     actionReason: sourceReportedReason(event),
     respondingService: event.respondingService ?? null,

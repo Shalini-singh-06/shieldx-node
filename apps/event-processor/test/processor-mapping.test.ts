@@ -100,6 +100,9 @@ describe('activity log mapping (Phase 17)', () => {
       actionReason: 'SQL injection pattern matched CRS 942100',
       respondingService: 'shieldx-gateway',
       dataSource: 'gateway',
+      sourceIp: '203.0.113.10',
+      severity: 'CRITICAL',
+      ruleId: '913100',
     });
     expect(result.metadata).toMatchObject({
       eventId: 'f1b85aed-5201-46f2-9ffb-325aa6864590',
@@ -107,14 +110,23 @@ describe('activity log mapping (Phase 17)', () => {
     });
   });
 
-  it('never infers a blocked action from a 403 status code', () => {
+  it('keeps a logged request separate from a block even when the status is 403', () => {
     const result = toActivityLogCreateInput(
       event({ action: 'log', statusCode: 403 }),
       null,
     );
 
     expect(result.statusCode).toBe(403);
-    expect(result.action).toBe('REPORTED');
+    expect(result.action).toBe('LOGGED');
+  });
+
+  it('distinguishes a challenge from a log without inventing an allow or block', () => {
+    expect(toActivityLogCreateInput(event({ action: 'challenge' }), null).action).toBe(
+      'CHALLENGED',
+    );
+    expect(toActivityLogCreateInput(event({ action: 'allow', statusCode: 200 }), null).action).toBe(
+      'ALLOWED',
+    );
   });
 
   it('keeps unreported fields empty instead of inventing values', () => {

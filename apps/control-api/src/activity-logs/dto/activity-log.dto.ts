@@ -1,4 +1,4 @@
-import { ActivityAction } from '@shieldx/database';
+import { ActivityAction, EventSeverity } from '@shieldx/database';
 import { z } from 'zod';
 import {
   dateRangeShape,
@@ -10,6 +10,7 @@ export const activityLogQuerySchema = listQuerySchema.extend({
   websiteId: uuidSchema.optional(),
   status: z.coerce.number().int().min(100).max(599).optional(),
   action: z.nativeEnum(ActivityAction).optional(),
+  severity: z.nativeEnum(EventSeverity).optional(),
   dataSource: z.string().trim().max(64).optional(),
   ...dateRangeShape(),
 });

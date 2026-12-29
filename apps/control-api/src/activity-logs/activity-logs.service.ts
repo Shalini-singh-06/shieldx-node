@@ -26,6 +26,7 @@ export class ActivityLogsService extends ScopedService {
         ...(query.websiteId ? { websiteId: query.websiteId } : {}),
         ...(query.status === undefined ? {} : { statusCode: query.status }),
         ...(query.action ? { action: query.action } : {}),
+        ...(query.severity ? { severity: query.severity } : {}),
         ...(query.dataSource ? { dataSource: query.dataSource } : {}),
         ...(query.from || query.to
           ? {
@@ -40,6 +41,8 @@ export class ActivityLogsService extends ScopedService {
               OR: [
                 { requestId: { contains: query.search, mode: 'insensitive' } },
                 { path: { contains: query.search, mode: 'insensitive' } },
+                { sourceIp: { contains: query.search, mode: 'insensitive' } },
+                { ruleId: { contains: query.search, mode: 'insensitive' } },
                 { respondingService: { contains: query.search, mode: 'insensitive' } },
                 { dataSource: { contains: query.search, mode: 'insensitive' } },
               ],
