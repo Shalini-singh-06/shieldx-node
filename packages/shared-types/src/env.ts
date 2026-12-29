@@ -279,6 +279,38 @@ export const controlApiEnvSchema = datastoreEnvSchema.extend({
     .min(300)
     .max(604_800)
     .default(21_600),
+
+  // --- Phase 17 activity log export and retention -------------------------
+  // Row cap for CSV export. The response reports X-Export-Truncated when the
+  // matching set is larger, so a huge tenant cannot exhaust API memory.
+  ACTIVITY_EXPORT_MAX_ROWS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(1_000_000)
+    .default(50_000),
+  // Retention deletion is opt-out and never runs more often than every 5 min.
+  // ACTIVITY_LOG_RETENTION_MIN_DAYS is a central safety floor: an organization
+  // may configure a longer window, but never a shorter one than this.
+  ACTIVITY_LOG_RETENTION_ENABLED: booleanFlagSchema(true),
+  ACTIVITY_LOG_RETENTION_SWEEP_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(300)
+    .max(604_800)
+    .default(21_600),
+  ACTIVITY_LOG_RETENTION_BATCH_SIZE: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(50_000)
+    .default(5_000),
+  ACTIVITY_LOG_RETENTION_MIN_DAYS: z.coerce
+    .number()
+    .int()
+    .min(7)
+    .max(3_650)
+    .default(7),
 }).merge(eventBusEnvSchema);
 
 export const eventProcessorEnvSchema = datastoreEnvSchema.extend({

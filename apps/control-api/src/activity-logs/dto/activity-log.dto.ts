@@ -22,3 +22,18 @@ export const activityLogQuerySchema = listQuerySchema.extend({
 });
 
 export type ActivityLogQuery = z.infer<typeof activityLogQuerySchema>;
+
+/**
+ * Retention is configured per organization. The schema enforces the supported
+ * range so the service never stores an out-of-range value even if the UI is
+ * bypassed. The service clamps again for defense in depth.
+ */
+export const updateActivityRetentionSchema = z.object({
+  retentionDays: z.coerce
+    .number()
+    .int()
+    .min(7, 'Retention must be at least 7 days')
+    .max(3650, 'Retention cannot exceed 3650 days'),
+});
+
+export type UpdateActivityRetentionInput = z.infer<typeof updateActivityRetentionSchema>;

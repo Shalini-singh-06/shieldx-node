@@ -7,11 +7,13 @@ compiled on this machine.
 Phase 1 of the client specification (full field mapping and the full Activity
 Logs column set) is complete. Phase 2 (advanced search and investigation) is
 implemented and verified in the local workspace. Phase 3 (gateway health and
-telemetry monitoring) is implemented and verified in the local workspace. See
+telemetry monitoring) is implemented and verified in the local workspace.
+Phase 4 (CSV export, configurable retention and activity reporting) is
+implemented and verified in the local workspace. See
 `phase17-phase1-completion-report.md`,
-`phase17-phase2-completion-report.md` and
-`phase3-gateway-health-completion-report.md` for the reports. Phase 4 has not
-been started.
+`phase17-phase2-completion-report.md`,
+`phase3-gateway-health-completion-report.md` and
+`phase17-phase4-completion-report.md` for the reports.
 
 Screens: **Monitoring → Activity Logs** (`/activity-logs`), **Monitor → Gateway
 Health** (`/gateway-health`), plus **Activity history** and **Gateway telemetry**
@@ -542,7 +544,7 @@ no seeded or demo data exists.
 
 ## 11. Phase 3 — Gateway health and telemetry
 
-Status: **implemented and verified in the local workspace**. Phase 4 not started.
+Status: **implemented and verified in the local workspace**.
 
 ### What it does
 
@@ -624,3 +626,111 @@ gateways have no stored signal and are therefore `UNKNOWN` until they report.
 | Website card | `shieldx-front/src/pages/websites/WebsiteSecurityPage.tsx` |
 | Routing/navigation | `shieldx-front/src/App.tsx`, `shieldx-front/src/lib/navigation.ts` |
 | Contract doc | `docs/integrations/external-gateway-telemetry.md` §10 |
+
+---
+
+## 12. Phase 4 — Enterprise export, retention and reporting
+
+### What it does
+
+- **CSV export** (`GET .../activity-logs/export`) writes the rows the list is
+  currently showing, with the same filters, as a UTF-8/CRLF file with exactly
+  fifteen columns: Timestamp, Website, Request ID, Event ID, Source IP, HTTP
+  method, Path, Status code, Action, Action reason, Response timestamp,
+  Duration, Responding service, Severity, Data source. Timestamps are ISO 8601
+  UTC; unreported values are empty. Values that begin with `=`, `+`, `-`, `@`,
+  a tab or a carriage return are prefixed with an apostrophe so a spreadsheet
+  cannot execute them. Exports are capped at `ACTIVITY_EXPORT_MAX_ROWS` (default
+  50,000) and report `X-Export-Row-Count`, `X-Export-Total`,
+  `X-Export-Truncated` and `X-Export-Max-Rows`. Every export writes an
+  `activity_logs.exported` audit row.
+- **Activity summary** (`GET .../activity-logs/summary`) counts stored rows:
+  total, allowed, blocked, challenged, logged-only, high severity (High and
+  Critical) and a separate critical count, plus a website-wise table and data
+  freshness. Gateway telemetry is reused from the Gateway Health service.
+- **Retention** (`GET`/`PATCH .../activity-logs/retention`) reads and updates
+  `Organization.dataRetentionDays` (default 90, clamped 7–3,650). The card shows
+  the cutoff, stored count, eligible count, incident-linked preserved count,
+  oldest/newest record, last cleanup and sweep state. Reading requires
+  `security_event:read`; changing requires `organization:update`.
+- **Scheduled cleanup** runs every `ACTIVITY_LOG_RETENTION_SWEEP_SECONDS`
+  (default 21,600; minimum 300), per organization, in batches of
+  `ACTIVITY_LOG_RETENTION_BATCH_SIZE` (default 5,000). It deletes only rows
+  older than the effective cutoff **and** with `incidentId IS NULL`. The
+  effective window is `max(organization window, ACTIVITY_LOG_RETENTION_MIN_DAYS
+  (default 7))`. Non-empty deletions write `activity_logs.retention_purged`.
+  Set `ACTIVITY_LOG_RETENTION_ENABLED=false` to disable.
+- **Dedup TTL is separate.** `EVENT_DEDUP_TTL_SECONDS` only controls batch
+  deduplication in the event processor and never deletes stored activity rows.
+  The UI says this explicitly.
+
+### APIs
+
+| Method | Route | Permission |
+| --- | --- | --- |
+| GET | `/organizations/:orgId/activity-logs/export` | `security_event:read` |
+| GET | `/organizations/:orgId/activity-logs/summary` | `security_event:read` |
+| GET | `/organizations/:orgId/activity-logs/retention` | `security_event:read` |
+| PATCH | `/organizations/:orgId/activity-logs/retention` | `organization:update` |
+
+Static routes are declared before `:activityLogId`. The export headers are in
+the CORS exposed-header list.
+
+### Settings
+
+`ACTIVITY_EXPORT_MAX_ROWS` (50,000), `ACTIVITY_LOG_RETENTION_ENABLED` (true),
+`ACTIVITY_LOG_RETENTION_SWEEP_SECONDS` (21,600; min 300),
+`ACTIVITY_LOG_RETENTION_BATCH_SIZE` (5,000),
+`ACTIVITY_LOG_RETENTION_MIN_DAYS` (7).
+
+### Migrations
+
+None. Retention reuses `Organization.dataRetentionDays`; no table or column was
+added.
+
+### Tests
+
+- `apps/control-api/test/phase4.activity-log-export.spec.ts`: 14 unit tests
+  (column order, UTC formatting, empty cells, formula guard, quoting, BOM/CRLF,
+  clamping, cutoff).
+- `apps/control-api/test/phase4.activity-logs-enterprise.integration.spec.ts`:
+  15 integration tests (export filters and scope, audit, truncation, summary
+  counts, website breakdown, freshness, retention read/update, validation,
+  purge preservation, sweep batching, tenant isolation, authorization).
+- Frontend suite: 5 files / 14 tests pass; type checks pass.
+
+End-to-end in the local workspace: four real collector ingests; activity rows
+consistent with their security events on organization + event ID; CSV verified
+header by header, including a status-200 row with action `Logged`; retention
+changed to 30 days and restored to 90 with audit rows; analyst/viewer gating
+verified; a role without `security_event:read` saw the access-denied view with
+no data; empty and API-down error states verified with retry recovery.
+
+### Known gaps
+
+1. Export is synchronous and capped at 50,000 rows; no background export job.
+2. Retention is organization-wide; no per-website override or archive step.
+3. Incident-linked rows are never deleted, by design.
+4. Cleanup is schedule-only; there is no manual purge action.
+5. Gateway Go source is outside the versioned repository and no Go toolchain is
+   available, so gateway-side changes are uncompiled. Phase 4 made no gateway
+   changes.
+6. No live gateway traffic yet; verification used real collector ingests.
+7. Eleven pre-existing failures remain in the full control-api suite (8 Phase 3
+   auth/MFA isolation, 2 Phase 7 WAF snapshot, 1 Phase 17 onboarding), all in
+   other modules; every Activity Logs test passes.
+
+### File map
+
+| Area | Path |
+| --- | --- |
+| Filters | `apps/control-api/src/activity-logs/activity-log.filters.ts` |
+| CSV | `apps/control-api/src/activity-logs/activity-log.csv.ts` |
+| Retention rules | `apps/control-api/src/activity-logs/activity-log.retention.ts` |
+| Sweep | `apps/control-api/src/activity-logs/activity-log-retention.scheduler.ts` |
+| Service | `apps/control-api/src/activity-logs/activity-logs.service.ts` |
+| API | `apps/control-api/src/activity-logs/activity-logs.controller.ts` |
+| Settings | `packages/shared-types/src/env.ts` |
+| Tests | `apps/control-api/test/phase4.activity-log-export.spec.ts`, `apps/control-api/test/phase4.activity-logs-enterprise.integration.spec.ts` |
+| Frontend page | `shieldx-front/src/pages/activity/ActivityLogsPage.tsx` |
+| Frontend client | `shieldx-front/src/services/api/activity.ts` |

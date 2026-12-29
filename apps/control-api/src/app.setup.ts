@@ -49,7 +49,13 @@ export function configureApplication(app: INestApplication, config: ConfigServic
       'x-csrf-token',
       'x-api-version',
     ],
-    exposedHeaders: ['x-request-id'],
+    exposedHeaders: [
+      'x-request-id',
+      'x-export-row-count',
+      'x-export-total',
+      'x-export-truncated',
+      'x-export-max-rows',
+    ],
   });
 
   const express = app.getHttpAdapter().getInstance() as {
