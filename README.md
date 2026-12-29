@@ -109,6 +109,8 @@ first, then the target application.
 
 This repository is the Node backend only. The Go edge gateway, Python AI service,
 cloud infrastructure (Terraform) and CI workflows are intentionally not included;
-`GATEWAY_INTERNAL_*` remains so an external gateway can publish telemetry. Outbound
+`GATEWAY_INTERNAL_*` remains so an external gateway can publish telemetry. How an
+external gateway publishes events to the collector is documented in
+`docs/integrations/external-gateway-telemetry.md`. Outbound
 notifications and evidence malware scanning run locally in simulated mode until
 real providers are configured.
