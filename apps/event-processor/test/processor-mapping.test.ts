@@ -103,6 +103,8 @@ describe('activity log mapping (Phase 17)', () => {
       sourceIp: '203.0.113.10',
       severity: 'CRITICAL',
       ruleId: '913100',
+      eventId: 'f1b85aed-5201-46f2-9ffb-325aa6864590',
+      occurredAt: new Date('2026-12-21T04:32:50.799Z'),
     });
     expect(result.metadata).toMatchObject({
       eventId: 'f1b85aed-5201-46f2-9ffb-325aa6864590',

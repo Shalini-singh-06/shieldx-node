@@ -2361,10 +2361,13 @@ model ActivityLog {
   organizationId    String         @db.Uuid
   websiteId         String?        @db.Uuid
   incidentId        String?        @db.Uuid
+  incidentLinkedAt  DateTime?
+  eventId           String?        @db.VarChar(64)
   requestId         String         @default("") @db.VarChar(128)
   method            String         @default("") @db.VarChar(16)
   path              String         @default("") @db.VarChar(2048)
   requestAt         DateTime
+  occurredAt        DateTime?
   responseAt        DateTime?
   durationMs        Int?
   statusCode        Int?
@@ -2389,5 +2392,6 @@ model ActivityLog {
   @@index([organizationId, severity])
   @@index([organizationId, dataSource])
   @@index([organizationId, requestId])
+  @@index([organizationId, eventId])
   @@map("activity_logs")
 }

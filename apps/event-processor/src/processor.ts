@@ -164,10 +164,12 @@ export function toActivityLogCreateInput(
   return {
     organizationId: event.organizationId,
     websiteId,
+    eventId: event.eventId,
     requestId: event.requestId,
     method: event.method ?? '',
     path: event.path ?? '',
     requestAt,
+    occurredAt,
     responseAt,
     durationMs,
     statusCode: event.statusCode ?? null,
@@ -443,11 +445,14 @@ export class EventProcessor {
       where: {
         organizationId,
         incidentId: null,
-        OR: eventIds.map((eventId) => ({
-          metadata: { path: ['eventId'], equals: eventId },
-        })),
+        OR: [
+          { eventId: { in: eventIds } },
+          ...eventIds.map((eventId) => ({
+            metadata: { path: ['eventId'], equals: eventId },
+          })),
+        ],
       },
-      data: { incidentId },
+      data: { incidentId, incidentLinkedAt: new Date() },
     });
   }
 

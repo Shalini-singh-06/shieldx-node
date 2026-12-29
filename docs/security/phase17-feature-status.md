@@ -4,6 +4,13 @@ Status: **implemented and verified end to end via the event collector**. Live
 gateway traffic has not been run yet, and the gateway Go changes have not been
 compiled on this machine.
 
+Phase 1 of the client specification (full field mapping and the full Activity
+Logs column set) is complete. Phase 2 (advanced search and investigation) is
+implemented and verified in the local workspace. See
+`phase17-phase1-completion-report.md` and
+`phase17-phase2-completion-report.md` for the reports. Phase 3 has not been
+started.
+
 Screen: **Monitoring → Activity Logs** (`/activity-logs`), plus an **Activity
 history** card on the website security page.
 
@@ -36,14 +43,20 @@ Table: `activity_logs` (Prisma model `ActivityLog`).
 | `organizationId` | UUID | Tenant scope, `ON DELETE CASCADE` |
 | `websiteId` | UUID? | `ON DELETE SET NULL` if the website is removed |
 | `incidentId` | UUID? | Set when the event is correlated into an incident |
+| `incidentLinkedAt` | timestamp? | When ShieldX linked the row to an incident (null for rows linked before this was recorded) |
+| `eventId` | varchar(64)? | Source event id, so the row can be traced back to its security event |
 | `requestId` | varchar(128) | Source request id (empty if unknown) |
 | `method` | varchar(16) | HTTP method (empty if unknown) |
 | `path` | varchar(2048) | Request path, query string may be scrubbed by the source |
 | `requestAt` | timestamp | When the request arrived |
+| `occurredAt` | timestamp? | Gateway event time as reported by the source |
 | `responseAt` | timestamp? | When the response completed (null if unmeasured) |
 | `durationMs` | int? | Measured request duration |
 | `statusCode` | int? | HTTP status (null if unavailable) |
-| `action` | `ActivityAction` | `ALLOWED` / `BLOCKED` / `REPORTED` / `UNKNOWN` |
+| `sourceIp` | varchar(45)? | Source address as reported (null if unavailable) |
+| `severity` | `EventSeverity`? | Severity the source assigned to the matched rule |
+| `ruleId` | varchar(128)? | Rule that produced the decision, when reported |
+| `action` | `ActivityAction` | `ALLOWED` / `BLOCKED` / `CHALLENGED` / `LOGGED` / `REPORTED` / `UNKNOWN` |
 | `actionReason` | varchar(500)? | Source-reported reason for the action |
 | `respondingService` | varchar(160)? | Service that produced the response |
 | `dataSource` | varchar(64) | Reporting source, e.g. `gateway` |
@@ -52,7 +65,16 @@ Table: `activity_logs` (Prisma model `ActivityLog`).
 
 Indexes: `(organizationId, requestAt)`, `(organizationId, websiteId, requestAt)`,
 `(organizationId, statusCode)`, `(organizationId, action)`,
-`(organizationId, dataSource)`, `(organizationId, requestId)`.
+`(organizationId, severity)`, `(organizationId, dataSource)`,
+`(organizationId, requestId)`, `(organizationId, eventId)`.
+
+`sourceIp`, `severity` and `ruleId` are promoted from the trace metadata into
+real columns so the screen can show and filter them. `eventId`, `occurredAt` and
+`incidentLinkedAt` are likewise real columns: `eventId` lets the detail panel
+find the matching security event, `occurredAt` preserves the gateway's own event
+time, and `incidentLinkedAt` records when ShieldX linked the row to an incident.
+All of them stay `NULL` when they were not reported or recorded, and
+`metadata.eventId` is still written for older consumers.
 
 Row Level Security is enabled and forced with policy
 `activity_logs_tenant_isolation`, comparing `organizationId` against
@@ -66,6 +88,8 @@ through the tenant-scoped context helper.
 | `20261225120000_phase17_activity_logs` | Enum, table, indexes, FKs, RLS |
 | `20261225130000_phase17_activity_log_action_reason` | Adds `actionReason` |
 | `20261228120000_phase17_drop_simulated` | Drops the demonstration-data marker |
+| `20261229100000_phase17_activity_log_details` | Adds `sourceIp`, `severity`, `ruleId`; adds `CHALLENGED` / `LOGGED` enum values; severity index |
+| `20261229150000_phase2_activity_log_timeline` | Adds `eventId`, `occurredAt`, `incidentLinkedAt`; backfills them from the matching security event and the existing incident link |
 
 The `simulated` column existed only to label seeded demo rows. All demo data and
 the seeding script were removed, so the column was dropped. Only real,
@@ -81,7 +105,9 @@ source-reported rows are stored now.
 | --- | --- | --- |
 | `ALLOWED` | Allowed | Source reported the request was allowed |
 | `BLOCKED` | Blocked | Source reported it was blocked |
-| `REPORTED` | Reported | Source logged/challenged the request without deciding to allow or block |
+| `CHALLENGED` | Challenged | Source reported a challenge was issued |
+| `LOGGED` | Logged | Source reported it only observed the request |
+| `REPORTED` | Reported | Legacy value for rows written before challenge/log were split |
 | `UNKNOWN` | Unknown | Source did not report an action |
 
 Mapping from the canonical event action
@@ -91,12 +117,13 @@ Mapping from the canonical event action
 | --- | --- |
 | `allow` | `ALLOWED` |
 | `block` | `BLOCKED` |
-| `challenge` | `REPORTED` |
-| `log` | `REPORTED` |
+| `challenge` | `CHALLENGED` |
+| `log` | `LOGGED` |
 | anything else | `UNKNOWN` |
 
 The status code is displayed separately and is never used to derive the action.
-A `403` with `action: "log"` stays **Reported**.
+A `403` with `action: "log"` stays **Logged**; a `200` with `action: "block"`
+stays **Blocked**.
 
 ### Action reason
 
@@ -169,6 +196,7 @@ a bad producer cannot store unbounded text.
 
 - `toActivityLogCreateInput(event, websiteId)` builds the row.
   - `dataSource: 'gateway'`.
+  - `eventId` and `occurredAt` come from the source event.
   - `requestAt`: `responseAt - durationMs` when both a response time and a
     measured duration exist, otherwise `occurredAt`.
   - Unreported fields stay `null` / empty string.
@@ -176,9 +204,9 @@ a bad producer cannot store unbounded text.
 - The activity row is written in the **same transaction** as the security event,
   so a stored event always has its activity row and a failed write rolls back
   both.
-- `linkActivityLogs()` runs after incident correlation and sets `incidentId` on
-  the activity rows whose `metadata.eventId` belongs to the incident, only when
-  the row is not already linked.
+- `linkActivityLogs()` runs after incident correlation and sets `incidentId` and
+  `incidentLinkedAt` on the activity rows whose `eventId` belongs to the
+  incident, only when the row is not already linked.
 
 ---
 
@@ -197,13 +225,22 @@ Query parameters (Zod validated):
 | --- | --- | --- |
 | `websiteId` | UUID | Restrict to one website |
 | `status` | int 100–599 | Exact status code |
-| `action` | `ALLOWED`/`BLOCKED`/`REPORTED`/`UNKNOWN` | Reported action |
+| `action` | `ALLOWED`/`BLOCKED`/`CHALLENGED`/`LOGGED`/`REPORTED`/`UNKNOWN` | Reported action |
+| `severity` | `INFO`/`LOW`/`MEDIUM`/`HIGH`/`CRITICAL` | Reported severity |
+| `method` | string ≤16 | HTTP method, case-insensitive |
+| `respondingService` | string ≤160 | Responding service, case-insensitive |
 | `dataSource` | string ≤64 | e.g. `gateway` |
-| `search` | string | Case-insensitive match on `requestId`, `path`, `respondingService`, `dataSource` |
-| `from` | date | `requestAt >= from` |
-| `to` | date | `requestAt <= to` |
+| `search` | string | Case-insensitive match on `requestId`, `eventId`, `path`, `sourceIp`, `ruleId`, `respondingService`, `dataSource`, website name and website domain |
+| `range` | `today`/`24h`/`7d`/`30d`/`90d` | Server-side preset, resolved in the organization timezone |
+| `from` | date | `requestAt >= from` (takes precedence over `range`) |
+| `to` | date | `requestAt <= to` (takes precedence over `range`) |
 | `limit` | int | Page size |
 | `offset` | int | Page offset |
+
+`range` presets: `today` starts at local midnight in the organization timezone
+and ends now; the rolling windows are exact hour offsets from now (24h, 7d, 30d,
+90d). Explicit `from`/`to` values override the preset so a custom range can be
+combined with a preset name without surprising the caller.
 
 Ordering: `requestAt DESC, id DESC` (stable pagination).
 
@@ -216,14 +253,16 @@ Response:
   "offset": 0,
   "items": [],
   "timezone": "Europe/Berlin",
-  "dataSources": []
+  "dataSources": [],
+  "methods": [],
+  "respondingServices": []
 }
 ```
 
 - `timezone` comes from `Organization.timezone`, falling back to `UTC`. It is the
-  timezone the UI formats timestamps in.
-- `dataSources` lists the distinct sources that actually have rows, and feeds the
-  "All sources" filter.
+  timezone the UI formats timestamps in and the one presets resolve against.
+- `dataSources`, `methods` and `respondingServices` list the distinct values that
+  actually have rows in the organization, and feed the corresponding filters.
 
 Each item includes the website summary (`id`, `name`, `domain`) and the related
 incident summary (`id`, `incidentNumber`, `title`, `status`) when linked.
@@ -231,8 +270,11 @@ incident summary (`id`, `incidentNumber`, `title`, `status`) when linked.
 ### `GET /:activityLogId` — detail
 
 Returns one row scoped to the organization, with the same website/incident
-summaries. Non-UUID ids and rows from another organization return **404**, not a
-leak of existence.
+summaries, plus a `securityEvent` summary looked up by `eventId` (falling back to
+`metadata.eventId` for older rows): event id, occurred/received times, gateway
+id, request fields, status, rule, category, severity, action and metadata. The
+full activity `metadata` is returned unchanged. Non-UUID ids and rows from
+another organization return **404**, not a leak of existence.
 
 ---
 
@@ -248,39 +290,74 @@ leak of existence.
 
 ### Table
 
-Columns: **Timestamp | Website | Response status | Response time | Reported action**
+Columns: **Request time | Website (name + domain) | Request (method + path, request
+ID) | Source IP | Status | Action | Action reason | Duration | Responded |
+Responding service | Severity | Source**
 
-- Timestamp is rendered in the organization timezone, 24-hour clock.
+- Timestamps are rendered in the organization timezone, 24-hour clock.
+- Website shows the name with the domain underneath.
+- Request shows `METHOD path` with the request ID underneath.
 - Status badge tone is purely visual (5xx destructive, 4xx warning, 3xx info,
   2xx default) and does not imply an action.
-- Response time shows `— ms` from `durationMs`, else **Not available**.
 - Action badge comes from `action` only.
-- Row click opens the detail dialog.
+- Duration shows `<n> ms` (or seconds above 1000 ms) from `durationMs`, else
+  **Not available**.
+- Severity badge comes from `severity`; missing values render **Not available**.
+- Source is the reporting `dataSource` (`gateway`).
+- A row is a button: click, Enter or Space opens the request detail drawer.
 
 ### Filters
 
-- Date range: `24h`, `7d` (default), `30d`, `90d` — converted to `from`/`to`.
+- Date range: **Today**, **Last 24 hours**, **Last 7 days** (default), **Last 30
+  days** — sent to the server as `range` and resolved in the organization
+  timezone. The API also accepts `90d` and explicit `from`/`to`.
 - Website: all websites, or one website.
+- Severity: all, Critical, High, Medium, Low, Info.
 - Status: all, or a common code list
   (200, 201, 204, 301, 302, 400, 401, 403, 404, 429, 500, 502, 503).
-- Action: all, Allowed, Blocked, Reported, Unknown.
+- Action: all, Allowed, Blocked, Challenged, Logged, Reported, Unknown.
+- Method: all, or one of the methods returned by the API.
+- Responding service: all, or one of the services returned by the API.
 - Data source: all, or one of the sources returned by the API.
-- Search: request ID, path, service or source.
+- Search: request ID, event ID, website name, domain, path, source IP, rule,
+  service or source. Typing is debounced (300 ms) so a request is not sent per
+  keystroke.
 - Pagination: 25 rows per page with a range label and page controls.
 - Any filter change resets to page 1; changing filters builds a new request key.
+- *Reset filters* appears whenever any filter or the search differs from the
+  default.
 
-### Detail dialog
+### Detail drawer
 
-Rows: Request ID, Website, Request timestamp, Response timestamp, Response
-duration, Response status code, Responding service, Reported action, Data source,
-plus full-width **Action reason** and **Related incident**.
+A right-side responsive drawer (`Sheet`) with four parts:
+
+1. **Header** — request ID, action badge, severity badge, website and the
+   gateway event time (falls back to the request time).
+2. **Request timeline** — six steps:
+   *Request observed* → *Security evaluation* → *Action reported* → *Response
+   recorded* → *Event ingested into ShieldX* → *Incident linked*.
+   Each step carries a `Gateway`, `ShieldX` or `Derived` badge, its own
+   timestamp, a short note on where that time comes from, and a one-line
+   description. A step with no stored time shows **Time not recorded**; times are
+   never estimated or interpolated. The intro line explains that gateway
+   timestamps come from the connected source while ShieldX timestamps record
+   ingestion and linking inside ShieldX.
+3. **Detail sections** — Request information (request ID, event ID, method, path,
+   source IP, gateway event time, request time, website), Response information
+   (status, response time, duration, responding service), Security decision
+   (reported action, reason, rule, severity, data source), Event metadata
+   (gateway id, category, rule, ingestion time, raw activity and security-event
+   metadata), Related security event (looked up by `eventId`, with a link to
+   Security Events), Related incident (link to the incident, or "link time not
+   recorded" when the row was linked before that timestamp existed).
+4. **Honesty note** in the Security decision section: an `UNKNOWN` action states
+   that ShieldX does not infer blocked or allowed from the status code; any other
+   action states that it comes from the connected source.
 
 - Missing values render **Not available**.
 - Timestamps include the timezone abbreviation.
-- A linked incident is a link to the incident detail page.
-- Footer note: for `UNKNOWN`, "The source did not report an action… ShieldX does
-  not infer blocked or allowed from the status code." Otherwise: "the reported
-  action comes from the connected source".
+- Loading shows a skeleton; a failed detail request shows an inline error with
+  retry; the drawer stays open on the list row it was opened from.
 
 ### Empty and loading states
 
@@ -289,6 +366,7 @@ plus full-width **Action reason** and **Related incident**.
   has been stored for this organization in the selected range."
 - Filters applied but nothing matched: **No activity matches these filters** with
   a *Reset filters* action.
+- Error: `DataState` error panel with a retry action.
 - Footer: "Times shown in <timezone> · Actions are reported by the connected
   source and never inferred from the status code."
 
@@ -358,26 +436,64 @@ npm test -w @shieldx/security-contracts
 ### Verified end-to-end flow
 
 1. `POST /api/internal/events/ingest` with
-   `Authorization: Bearer $EVENT_INGEST_TOKEN` → **202**, `{accepted: 1}`.
-2. Processor wrote the security event and the activity row.
-3. Row content: `BLOCKED`, reason "SQL injection pattern matched CRS rule
-   942100", status `403`, duration `37–42 ms`, `respondingService =
-   shieldx-gateway`, `dataSource = gateway`.
-4. Incident was created from correlation and `activity_logs.incidentId` was set;
-   API detail showed `INC-000001`.
-5. `GET /activity-logs` returned the row with `timezone = Europe/Berlin`.
-6. Test rows, incident, notification and counter were removed afterwards; the
-   table was left empty.
+   `Authorization: Bearer $EVENT_INGEST_TOKEN` → **202**,
+   `{accepted: 4, duplicates: 0}`.
+2. Processor wrote one security event and one activity row per batch event.
+3. Rows covered every outcome: `BLOCKED` / `CRITICAL` / `203.0.113.44` / rule
+   `942100` / `42 ms`; `CHALLENGED` / `MEDIUM` / `429`; `LOGGED` / `LOW` / `200`;
+   `ALLOWED` / `INFO` / `200`. Unreported reason and `respondingService` stayed
+   `NULL` and rendered **Not available**.
+4. Incident correlation linked the blocking event; the detail dialog showed
+   `INC-000001`.
+5. `GET /activity-logs` returned the rows with `timezone = Europe/Berlin`, and
+   the screen rendered all twelve columns.
+6. Test rows are still present in the local database from this verification; they
+   can be removed to restore the neutral empty state.
 
-Current state of the local table: **0 rows** — no demo data exists, so the screen
-shows the neutral empty state until a real source reports activity.
+Current state of the local table: **4 verification rows** from the batch above —
+no seeded or demo data exists.
+
+### Phase 2 verification
+
+1. Migration applied to the local database; the failed first attempt was marked
+   rolled back before re-running (the backfill join needed an explicit
+   `eventId::text` cast).
+2. API smoke test with the demo owner: `GET .../activity-logs?limit=3&range=30d`
+   returned 4 rows with `eventId`, `occurredAt` and `incidentLinkedAt`, and
+   `GET .../activity-logs/:id` returned the matching `securityEvent`.
+3. Browser walkthrough at `/activity-logs`:
+   - Search by request ID, event ID, source IP, website name and domain each
+     narrowed the list to exactly one row.
+   - Severity filter (Critical) narrowed to the blocked request.
+   - Range preset **Today** returned the four same-day rows; the API also
+     accepted the other presets.
+   - No-match search showed the filtered empty state with *Reset filters*.
+   - Row click opened the drawer: all six timeline steps rendered with the right
+     `Gateway`/`ShieldX` badges, and the incident step showed **Time not
+     recorded** because the pre-existing link has no stored link time.
+   - Detail sections showed the related security event (gateway id, category,
+     stored action, metadata) and the related incident link.
+   - No console errors.
 
 ### Test coverage
 
-- `apps/event-processor/test/processor-mapping.test.ts`: 5 Phase 17 mapping tests
-  (live row fields, no block inference from 403, unreported fields stay empty,
-  request time derived from response time and duration, reason fallback sources).
-- Event processor suite: 23/23 passing.
+- `apps/event-processor/test/processor-mapping.test.ts`: Phase 17 mapping tests
+  (live row fields incl. source IP/severity/rule, no block inference from 403, no
+  allow inference from 200, challenge vs log kept distinct, unreported fields stay
+  empty, request time derived from response time and duration, reason fallback
+  sources, `eventId` / `occurredAt` propagation).
+- `apps/control-api/test/activity-range.spec.ts`: 11 tests for timezone range
+  resolution (UTC, positive and negative offsets, DST on both sides of a
+  transition, unknown timezone fallback, rolling windows).
+- `apps/control-api/test/phase2.activity-logs.integration.spec.ts`: 9 tests for
+  list/pagination, search by request ID / event ID / source IP / website name /
+  domain, website/status/action/severity/method/service filters, range presets
+  and explicit dates, invalid preset rejection (422 `VALIDATION_ERROR`), detail
+  with related security event and incident, 404 isolation, tenant list isolation,
+  and authentication/permission enforcement.
+- Event processor suite: 24/24 passing.
+- Activity range suite: 11/11 passing.
+- Phase 2 activity log suite: 9/9 passing.
 - Security contracts suite: 11/11 passing.
 - Typecheck/build clean for `security-contracts`, `event-processor`,
   `control-api`, and `shieldx-front`.
@@ -393,10 +509,11 @@ shows the neutral empty state until a real source reports activity.
    endpoint, which exercises the same contract and processor path. Real gateway
    traffic should be run to confirm the field population in production-like
    conditions.
-3. **Changes not committed.** `shieldx-front` still has uncommitted activity
-   changes; the top-level repo is not a git repository.
-4. **Demo DB is local.** The dev database lives outside the repo and was rebuilt
-   after a machine restart; it holds no activity rows.
+3. **External gateway package not in the backend repo.** The gateway and AI
+   service are outside the repository scope; the collector contract is documented
+   in `shieldx-node/docs/integrations/external-gateway-telemetry.md`.
+4. **Demo DB is local.** The dev database lives outside the repo and currently
+   holds the four verification rows described in §8.
 
 ---
 
@@ -405,8 +522,9 @@ shows the neutral empty state until a real source reports activity.
 | Area | Path |
 | --- | --- |
 | Schema | `packages/database/prisma/schema.prisma` (`ActivityLog`, `ActivityAction`) |
-| Migrations | `packages/database/prisma/migrations/20261225120000_phase17_activity_logs`, `…_action_reason`, `20261228120000_phase17_drop_simulated` |
-| API | `apps/control-api/src/activity-logs/` (`controller`, `service`, `dto`) |
+| Migrations | `20261225120000_phase17_activity_logs`, `20261225130000_phase17_activity_log_action_reason`, `20261228120000_phase17_drop_simulated`, `20261229100000_phase17_activity_log_details`, `20261229150000_phase2_activity_log_timeline` |
+| API | `apps/control-api/src/activity-logs/` (`controller`, `service`, `activity-range`, `dto`) |
+| API tests | `apps/control-api/test/activity-range.spec.ts`, `apps/control-api/test/phase2.activity-logs.integration.spec.ts` |
 | Event contract | `packages/security-contracts/src/index.ts` |
 | Gateway event shape | `apps/gateway/internal/events/events.go` |
 | Gateway publishing | `apps/gateway/internal/server/server.go` |
