@@ -6,13 +6,16 @@ compiled on this machine.
 
 Phase 1 of the client specification (full field mapping and the full Activity
 Logs column set) is complete. Phase 2 (advanced search and investigation) is
-implemented and verified in the local workspace. See
-`phase17-phase1-completion-report.md` and
-`phase17-phase2-completion-report.md` for the reports. Phase 3 has not been
-started.
+implemented and verified in the local workspace. Phase 3 (gateway health and
+telemetry monitoring) is implemented and verified in the local workspace. See
+`phase17-phase1-completion-report.md`,
+`phase17-phase2-completion-report.md` and
+`phase3-gateway-health-completion-report.md` for the reports. Phase 4 has not
+been started.
 
-Screen: **Monitoring → Activity Logs** (`/activity-logs`), plus an **Activity
-history** card on the website security page.
+Screens: **Monitoring → Activity Logs** (`/activity-logs`), **Monitor → Gateway
+Health** (`/gateway-health`), plus **Activity history** and **Gateway telemetry**
+cards on the website security page.
 
 ---
 
@@ -534,3 +537,90 @@ no seeded or demo data exists.
 | Frontend client | `shieldx-front/src/services/api/activity.ts` |
 | Website card | `shieldx-front/src/pages/websites/WebsiteSecurityPage.tsx` |
 | Routing/navigation | `shieldx-front/src/App.tsx`, `shieldx-front/src/lib/navigation.ts` |
+
+---
+
+## 11. Phase 3 — Gateway health and telemetry
+
+Status: **implemented and verified in the local workspace**. Phase 4 not started.
+
+### What it does
+
+- Adds a `Gateway` table (unique per organization + gateway ID) storing the last
+  heartbeat, last accepted ingest, event facts, batch details, failures and the
+  website IDs the gateway reported.
+- Derives status only from `lastSignalAt = max(lastHeartbeatAt, lastIngestAt)`:
+  no signal → `UNKNOWN`, within the healthy window → `HEALTHY`, within the
+  delayed window → `DELAYED`, beyond → `OFFLINE`.
+- Adds `POST /api/internal/gateways/heartbeat` (ingest bearer token) so a gateway
+  can prove liveness without producing events. Server receive time is the signal;
+  `sentAt` is ignored for health.
+- Adds `GET /organizations/:orgId/gateways`, `GET /organizations/:orgId/gateways/:gatewayId`
+  (`security_event:read`) and `GET /organizations/:orgId/websites/:websiteId/telemetry`
+  (`website:read`).
+- Raises notifications for offline gateways, stopped telemetry, ingestion
+  failures and delayed processing. Unknown gateways never alert, and a quiet
+  website is not treated as broken.
+- Downgrades website protection when its reporting gateway is offline; an
+  `UNKNOWN` gateway does not erase a stored traffic verification but is never
+  treated as proof of protection.
+- Adds **Monitor → Gateway Health** and a **Gateway telemetry** card on the
+  website security page.
+
+### Settings
+
+`GATEWAY_HEALTHY_WITHIN_SECONDS` (300), `GATEWAY_DELAYED_WITHIN_SECONDS` (3600),
+`GATEWAY_TELEMETRY_STOP_WITHIN_SECONDS` (86400),
+`GATEWAY_FAILURE_WINDOW_SECONDS` (3600), `GATEWAY_ALERT_SWEEP_ENABLED` (true),
+`GATEWAY_ALERT_SWEEP_SECONDS` (300), `GATEWAY_ALERT_DEDUPE_SECONDS` (21600).
+
+### Migrations
+
+`20261229170000_phase3_gateway_health`,
+`20261229171000_phase3_gateway_websites`. Both additive and backfilled; backfilled
+gateways have no stored signal and are therefore `UNKNOWN` until they report.
+
+### Tests
+
+- `apps/control-api/src/gateway-health/phase3.gateway-health.spec.ts`: 10 unit
+  tests (status boundaries, no-signal → unknown, alert suppression, freshness,
+  website aggregation, threshold clamping).
+- `apps/control-api/test/phase3.gateway-health.integration.spec.ts`: 13
+  integration tests (heartbeat auth, healthy, unknown before events, ingest
+  association, duplicate batch, rejected batch alert, tenant isolation, offline,
+  delayed, backfilled unknown, filters without changing summary, notification
+  dedupe, protection downgrade).
+- `shieldx-front/src/test/gateway-health.test.ts`: 5 tests for the presentation
+  helpers (Unknown is never healthy, status tones, missing signal wording,
+  elapsed ages, attention counts).
+
+### Known gaps
+
+1. Gateway Go heartbeat sending is documented but not compiled here (no Go
+   toolchain).
+2. No live gateway traffic yet; verification used real collector ingests and real
+   heartbeat calls.
+3. Backfilled gateways stay `UNKNOWN` by design until they heartbeat or ingest
+   again.
+4. Local verification gateways and alerts exist only in the local development
+   database.
+
+### File map
+
+| Area | Path |
+| --- | --- |
+| Schema | `packages/database/prisma/schema.prisma` (`Gateway`) |
+| Migrations | `20261229170000_phase3_gateway_health`, `20261229171000_phase3_gateway_websites` |
+| Rules | `apps/control-api/src/gateway-health/gateway-health.ts` |
+| Service | `apps/control-api/src/gateway-health/gateway-telemetry.service.ts` |
+| API | `apps/control-api/src/gateway-health/gateway-health.controller.ts` |
+| Alerts | `apps/control-api/src/gateway-health/gateway-alert.scheduler.ts` |
+| Ingest hooks | `apps/control-api/src/events/ingest/event-collector.service.ts` |
+| Website telemetry | `apps/control-api/src/security/security.service.ts` |
+| Tests | `apps/control-api/src/gateway-health/phase3.gateway-health.spec.ts`, `apps/control-api/test/phase3.gateway-health.integration.spec.ts` |
+| Frontend page | `shieldx-front/src/pages/gateways/GatewayHealthPage.tsx` |
+| Frontend client | `shieldx-front/src/services/api/gateways.ts` |
+| Frontend helpers | `shieldx-front/src/lib/gatewayHealth.ts` |
+| Website card | `shieldx-front/src/pages/websites/WebsiteSecurityPage.tsx` |
+| Routing/navigation | `shieldx-front/src/App.tsx`, `shieldx-front/src/lib/navigation.ts` |
+| Contract doc | `docs/integrations/external-gateway-telemetry.md` §10 |

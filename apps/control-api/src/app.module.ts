@@ -21,6 +21,7 @@ import { DomainsModule } from './domains/domains.module';
 import { EventsModule } from './events/events.module';
 import { ExecutiveModule } from './executive/executive.module';
 import { GatewayModule } from './gateway/gateway.module';
+import { GatewayHealthModule } from './gateway-health/gateway-health.module';
 import { HealthModule } from './health/health.module';
 import { IncidentsModule } from './incidents/incidents.module';
 import { IntelligenceModule } from './intelligence/intelligence.module';
@@ -62,6 +63,7 @@ const envFilePaths = [path.resolve(__dirname, '../../../.env'), path.resolve(__d
     OriginsModule,
     OnboardingModule,
     GatewayModule,
+    GatewayHealthModule,
     PoliciesModule,
     WafRulesModule,
     IntelligenceModule,

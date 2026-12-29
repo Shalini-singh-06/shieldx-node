@@ -5,6 +5,7 @@ import type { DatabaseService } from '../src/database/database.service';
 import type { RedisService } from '../src/database/redis.service';
 import type { AppException } from '../src/common/errors/app-exception';
 import { EventCollectorService } from '../src/events/ingest/event-collector.service';
+import type { GatewayTelemetryService } from '../src/gateway-health/gateway-telemetry.service';
 
 interface PipelineOp {
   key: string;
@@ -67,6 +68,10 @@ function createHarness(limits: { global: number; tenant: number }) {
     config,
     { client: {} } as unknown as DatabaseService,
     { client } as unknown as RedisService,
+    {
+      recordIngestSuccess: jest.fn(async () => undefined),
+      recordIngestFailure: jest.fn(async () => undefined),
+    } as unknown as GatewayTelemetryService,
     logger,
   );
 

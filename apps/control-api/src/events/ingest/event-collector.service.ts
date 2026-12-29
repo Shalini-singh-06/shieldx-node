@@ -8,10 +8,11 @@ import {
   type EventBus,
 } from '@shieldx/event-pipeline';
 import type { Logger } from 'pino';
-import { errors } from '../../common/errors/app-exception';
+import { AppException, errors } from '../../common/errors/app-exception';
 import { isDependencyUnavailable } from '../../common/errors/dependency-errors';
 import { DatabaseService } from '../../database/database.service';
 import { RedisService } from '../../database/redis.service';
+import { GatewayTelemetryService } from '../../gateway-health/gateway-telemetry.service';
 import { APP_LOGGER } from '../../logging/logger.provider';
 
 const MINUTE_MS = 60_000;
@@ -81,6 +82,7 @@ export class EventCollectorService {
     config: ConfigService,
     private readonly database: DatabaseService,
     private readonly redis: RedisService,
+    private readonly telemetry: GatewayTelemetryService,
     @Inject(APP_LOGGER) private readonly logger: Logger,
   ) {
     this.maxBatch = parseIntOr(config, 'EVENT_INGEST_MAX_BATCH', 500);
@@ -141,6 +143,9 @@ export class EventCollectorService {
     try {
       return await this.ingestBatch(batch);
     } catch (error) {
+      // Phase 3: record rejected attempts for the gateway health view. This is
+      // best effort and never replaces the real error returned to the caller.
+      await this.telemetry.recordIngestFailure(batch, this.describeFailure(error));
       // Phase 15 S-05: a Redis/Postgres outage is a transient dependency
       // failure, not a server bug. Tell the gateway to retry with 503 +
       // Retry-After instead of a 500 that looks like a permanent rejection.
@@ -153,6 +158,16 @@ export class EventCollectorService {
       }
       throw error;
     }
+  }
+
+  private describeFailure(error: unknown): string {
+    if (error instanceof AppException) {
+      return `${error.code}: ${error.message}`;
+    }
+    if (error instanceof Error) {
+      return error.message;
+    }
+    return 'Unknown ingestion failure';
   }
 
   private async ingestBatch(batch: SecurityEventBatch): Promise<IngestResult> {
@@ -208,6 +223,7 @@ export class EventCollectorService {
       },
       'Security event batch accepted',
     );
+    await this.telemetry.recordIngestSuccess(batch);
     return { batchId: batch.batchId, accepted: batch.events.length, duplicates: 0 };
   }
 

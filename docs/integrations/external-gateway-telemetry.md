@@ -231,3 +231,92 @@ curl -i -X POST http://127.0.0.1:3000/api/internal/events/ingest \
 Expected `202` with `{"accepted": <n>, "duplicates": 0}`. The row appears in
 **Monitoring → Activity Logs** after the processor consumes the event
 (typically within a second locally).
+
+---
+
+## 10. Gateway heartbeat (liveness)
+
+Events prove that a gateway **was** working when the last event happened. They do
+not prove it is working now, because a quiet website legitimately produces no
+events. The heartbeat endpoint gives ShieldX a verified, low-cost liveness
+signal so gateway health never has to be guessed from old rows.
+
+```
+POST {SHIELDX_API_BASE_URL}/api/internal/gateways/heartbeat
+Authorization: Bearer <EVENT_INGEST_TOKEN>
+Content-Type: application/json
+
+{
+  "organizationId": "8e8729db-160b-41f0-8abd-037e70d2f7ae",
+  "gatewayId": "edge-fra-01",
+  "gatewayVersion": "1.4.2",
+  "sentAt": "2026-12-29T09:15:22.481+01:00"
+}
+```
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organizationId` | UUID | yes | Organisation the gateway belongs to. Unknown ids are rejected with `422`. |
+| `gatewayId` | string, 1–128 | yes | Same identifier used in event batches. |
+| `gatewayVersion` | string, 1–64 | no | Diagnostic only; stored nowhere sensitive. |
+| `sentAt` | ISO 8601 with offset | no | The gateway's own clock. **Ignored for health**; only the ShieldX receive time is trusted. |
+
+**Accepted → `202`**
+
+```json
+{ "accepted": true, "receivedAt": "2026-12-29T08:15:23.004Z" }
+```
+
+Rules:
+
+- Send a heartbeat every **30–60 seconds** while the gateway is running. That is
+  well inside the default 5-minute healthy window.
+- A heartbeat only needs the bearer token; no browser session or CSRF token.
+- The server receive time is the signal. A gateway with a wrong clock cannot
+  make itself look healthy or unhealthy.
+- `401` means the token is wrong; `422` means the organisation id is unknown or a
+  field is invalid. Both are configuration defects — log and fix, do not retry
+  the same payload forever.
+- Heartbeats are cheap: they upsert one row per organisation + gateway id.
+
+### How health is derived
+
+`lastSignalAt` is the newest of the last heartbeat and the last accepted ingest
+batch. Historical events are never used.
+
+| Condition | Status |
+| --- | --- |
+| No heartbeat and no accepted batch ever | `UNKNOWN` — not healthy, not offline |
+| Signal within `GATEWAY_HEALTHY_WITHIN_SECONDS` (default 300) | `HEALTHY` |
+| Signal older than healthy but within `GATEWAY_DELAYED_WITHIN_SECONDS` (default 3600) | `DELAYED` |
+| Signal older than the delayed window | `OFFLINE` |
+
+A gateway that only ever sent events (no heartbeat) can still be `HEALTHY` while
+batches keep arriving, but it becomes `DELAYED`/`OFFLINE` when they stop. That is
+the honest reading: if events stop, ShieldX has no proof the gateway is alive.
+Deploying the heartbeat removes that ambiguity, especially for websites with
+little traffic.
+
+### Related settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `GATEWAY_HEALTHY_WITHIN_SECONDS` | `300` | Signal age that still counts as healthy. |
+| `GATEWAY_DELAYED_WITHIN_SECONDS` | `3600` | Signal age that still counts as delayed. |
+| `GATEWAY_TELEMETRY_STOP_WITHIN_SECONDS` | `86400` | How long a reachable gateway may legitimately send no events before *telemetry stopped* is raised. |
+| `GATEWAY_FAILURE_WINDOW_SECONDS` | `3600` | How recent a rejected ingest must be to raise an ingestion-failure alert. |
+| `GATEWAY_ALERT_SWEEP_ENABLED` | `true` | Turns the notification sweep on or off. |
+| `GATEWAY_ALERT_SWEEP_SECONDS` | `300` | How often the sweep evaluates gateways. |
+| `GATEWAY_ALERT_DEDUPE_SECONDS` | `21600` | Window in which the same alert is not raised twice. |
+
+Verify a heartbeat locally:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/api/internal/gateways/heartbeat \
+  -H "Authorization: Bearer $EVENT_INGEST_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"organizationId":"<org-uuid>","gatewayId":"edge-local-01"}'
+```
+
+The gateway then appears in **Monitor → Gateway Health** as `Healthy`, and the
+same state shows on the website security page for every website it reports.

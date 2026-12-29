@@ -593,6 +593,7 @@ model Organization {
   aiAnalyses        AiAnalysis[]
   aiRecommendations AiRecommendation[]
   activityLogs      ActivityLog[]
+  gateways          Gateway[]
 
   @@index([createdAt])
   @@map("organizations")
@@ -2394,4 +2395,38 @@ model ActivityLog {
   @@index([organizationId, requestId])
   @@index([organizationId, eventId])
   @@map("activity_logs")
+}
+
+/// Phase 3 gateway health. One row per (organization, gatewayId). Status is
+/// computed from verified signals only: a heartbeat or an accepted ingest
+/// batch. Rows backfilled from historical security events keep null signal
+/// timestamps so the dashboard reports "Unknown" instead of inferring health
+/// from old event records.
+model Gateway {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @db.Uuid
+  gatewayId            String    @db.VarChar(128)
+  /// Website ids the gateway reported in accepted batches. Association only,
+  /// never used as a health signal.
+  websiteIds           String[]  @default([])
+  firstSeenAt          DateTime  @default(now())
+  lastHeartbeatAt      DateTime?
+  lastIngestAt         DateTime?
+  lastEventAt          DateTime?
+  lastEventOccurredAt  DateTime?
+  totalEventsReceived  Int       @default(0)
+  lastBatchId          String?   @db.VarChar(128)
+  lastBatchAccepted    Int       @default(0)
+  failedIngestAttempts Int       @default(0)
+  lastFailureAt        DateTime?
+  lastFailureReason    String?   @db.VarChar(500)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, gatewayId])
+  @@index([organizationId, lastIngestAt])
+  @@index([organizationId, lastHeartbeatAt])
+  @@map("gateways")
 }

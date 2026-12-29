@@ -20,6 +20,7 @@ import {
 } from '../common/tenancy/scoped.helpers';
 import { ScopedService } from '../common/tenancy/scoped.service';
 import { DatabaseService } from '../database/database.service';
+import { GatewayTelemetryService } from '../gateway-health/gateway-telemetry.service';
 import type {
   CreateSecurityReportInput,
   EnvironmentComparisonQuery,
@@ -69,16 +70,24 @@ const PROTECTION_TONES: Record<ProtectionStateKey, ProtectionState['tone']> = {
 };
 
 /** Derived lifecycle state. "Protected" requires gateway-verified traffic. */
-export function deriveProtectionState(website: {
-  status: string;
-  onboardingState: string;
-  proxyStatus: string;
-  trafficVerifiedAt: Date | null;
-}): ProtectionState {
+export function deriveProtectionState(
+  website: {
+    status: string;
+    onboardingState: string;
+    proxyStatus: string;
+    trafficVerifiedAt: Date | null;
+  },
+  telemetry?: { status: string } | null,
+): ProtectionState {
+  // A verified gateway that has gone offline cannot be enforcing protection.
+  // An unverified gateway (UNKNOWN) does not erase a stored traffic
+  // verification, but it is never shown as Protected on its own.
+  const telemetryOffline = telemetry?.status === 'OFFLINE';
   const gatewayVerified =
     website.onboardingState === 'protected' &&
     website.proxyStatus === 'routing' &&
-    website.trafficVerifiedAt !== null;
+    website.trafficVerifiedAt !== null &&
+    !telemetryOffline;
 
   let key: ProtectionStateKey;
   if (website.onboardingState === 'suspended' || website.status === 'PAUSED') {
@@ -132,7 +141,10 @@ function toCsv(rows: Array<Array<string | number>>): string {
 
 @Injectable()
 export class SecurityService extends ScopedService {
-  constructor(database: DatabaseService) {
+  constructor(
+    database: DatabaseService,
+    private readonly gateways: GatewayTelemetryService,
+  ) {
     super(database);
   }
 
@@ -348,6 +360,12 @@ export class SecurityService extends ScopedService {
       });
       present(website, 'Website not found');
 
+      const telemetry = await this.gateways.websiteTelemetryInTransaction(
+        tx,
+        access.organizationId,
+        websiteId,
+      );
+
       const [domains, ssl, actionGroups, categories, incidents, assignments] =
         await Promise.all([
           tx.domainVerification.findMany({
@@ -416,7 +434,8 @@ export class SecurityService extends ScopedService {
           trafficVerifiedAt: website.trafficVerifiedAt,
           protectionActivatedAt: website.protectionActivatedAt,
         },
-        protection: deriveProtectionState(website),
+        protection: deriveProtectionState(website, telemetry),
+        telemetry,
         domains: domains.map((domain) => ({
           id: domain.id,
           domain: domain.domain,

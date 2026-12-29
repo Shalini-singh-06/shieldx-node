@@ -84,6 +84,7 @@ export type {
   BotSource,
   ComplianceControl,
   DomainVerification,
+  Gateway,
   Incident,
   IncidentEvent,
   IncidentAssignment,

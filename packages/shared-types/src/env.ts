@@ -238,6 +238,47 @@ export const controlApiEnvSchema = datastoreEnvSchema.extend({
   // --- Phase 16 incident SLA sweep ----------------------------------------
   INCIDENT_SLA_SWEEP_ENABLED: booleanFlagSchema(true),
   INCIDENT_SLA_SWEEP_SECONDS: z.coerce.number().int().min(30).max(3_600).default(60),
+
+  // --- Phase 3 gateway health ---------------------------------------------
+  // Status uses only verified signals (heartbeat or accepted ingestion). The
+  // healthy window must stay below the delayed window; the service clamps the
+  // pair if an operator configures them the other way round.
+  GATEWAY_HEALTHY_WITHIN_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(30)
+    .max(86_400)
+    .default(300),
+  GATEWAY_DELAYED_WITHIN_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(60)
+    .max(604_800)
+    .default(3_600),
+  // A gateway can keep heartbeating while forwarding no events (for example a
+  // collector outage). This window decides when that becomes a "telemetry
+  // stopped" warning instead of normal quiet traffic.
+  GATEWAY_TELEMETRY_STOP_WITHIN_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(300)
+    .max(2_592_000)
+    .default(86_400),
+  // Failed ingest attempts older than this window no longer raise an alert.
+  GATEWAY_FAILURE_WINDOW_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(60)
+    .max(604_800)
+    .default(3_600),
+  GATEWAY_ALERT_SWEEP_ENABLED: booleanFlagSchema(true),
+  GATEWAY_ALERT_SWEEP_SECONDS: z.coerce.number().int().min(30).max(3_600).default(300),
+  GATEWAY_ALERT_DEDUPE_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(300)
+    .max(604_800)
+    .default(21_600),
 }).merge(eventBusEnvSchema);
 
 export const eventProcessorEnvSchema = datastoreEnvSchema.extend({
