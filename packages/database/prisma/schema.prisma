@@ -172,6 +172,38 @@ enum SslStatus {
   EXPIRED
 }
 
+/// Live TLS monitoring result for one registered hostname. Certificate
+/// failures (expired, hostname mismatch, untrusted chain) are kept separate
+/// from monitoring failures (DNS, timeout, handshake) so the UI never reports
+/// a network error as an invalid certificate or vice versa.
+enum SslMonitorStatus {
+  VALID
+  EXPIRING_SOON
+  EXPIRED
+  INVALID
+  CHAIN_INVALID
+  MONITORING_ERROR
+  UNKNOWN
+}
+
+enum SslCheckTrigger {
+  SCHEDULED
+  MANUAL
+}
+
+/// How the leaf certificate differs from the previous successful observation.
+enum SslCertificateChange {
+  NONE
+  FIRST_SEEN
+  RENEWAL
+  REPLACEMENT
+}
+
+enum SslTargetSource {
+  WEBSITE
+  DOMAIN_VERIFICATION
+}
+
 enum IncidentStatus {
   OPEN
   ACKNOWLEDGED
@@ -545,6 +577,9 @@ model Organization {
   domains           DomainVerification[]
   origins           OriginServer[]
   sslCertificates   SslCertificate[]
+  sslMonitorTargets SslMonitorTarget[]
+  sslCheckResults   SslCheckResult[]
+  sslMonitoringSettings SslMonitoringSettings?
   incidents         Incident[]
   incidentEvents    IncidentEvent[]
   securityTeams     SecurityTeam[]
@@ -803,6 +838,7 @@ model Website {
   domains           DomainVerification[]
   origins           OriginServer[]
   sslCertificates   SslCertificate[]
+  sslMonitorTargets SslMonitorTarget[]
   wafRules          WafRule[]
   wafFalsePositives WafFalsePositive[]
   rateLimitRules    RateLimitRule[]
@@ -914,6 +950,100 @@ model SslCertificate {
   @@unique([websiteId, serialNumber])
   @@index([organizationId, expiresAt])
   @@map("ssl_certificates")
+}
+
+/// One hostname the organization has explicitly registered (a website domain
+/// or a verified custom domain). Only these targets are ever probed.
+model SslMonitorTarget {
+  id                    String             @id @default(uuid()) @db.Uuid
+  organizationId        String             @db.Uuid
+  websiteId             String             @db.Uuid
+  hostname              String             @db.VarChar(320)
+  port                  Int                @default(443)
+  enabled               Boolean            @default(true)
+  source                SslTargetSource    @default(WEBSITE)
+  lastStatus            SslMonitorStatus   @default(UNKNOWN)
+  lastCheckedAt         DateTime?
+  lastSuccessfulCheckAt DateTime?
+  lastIssuer            String?            @db.VarChar(1000)
+  lastValidTo           DateTime?
+  lastRemainingDays     Int?
+  lastChangeType        SslCertificateChange @default(NONE)
+  consecutiveFailures   Int                @default(0)
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website         @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  results      SslCheckResult[]
+
+  @@unique([organizationId, hostname, port])
+  @@index([organizationId, lastStatus])
+  @@index([organizationId, websiteId])
+  @@index([organizationId, lastCheckedAt])
+  @@map("ssl_monitor_targets")
+}
+
+/// Immutable observation of one TLS check. Raw certificate bytes and private
+/// material are never stored; only public metadata, the chain summary and the
+/// verification outcome are persisted.
+model SslCheckResult {
+  id                 String                @id @default(uuid()) @db.Uuid
+  organizationId     String                @db.Uuid
+  targetId           String                @db.Uuid
+  trigger            SslCheckTrigger       @default(SCHEDULED)
+  status             SslMonitorStatus
+  errorCode          String?               @db.VarChar(64)
+  errorMessage       String?               @db.Text
+  checkedAt          DateTime              @default(now())
+  durationMs         Int?
+  resolvedAddresses  String[]              @default([])
+  hostname           String                @db.VarChar(320)
+  port               Int                   @default(443)
+  subject            String?               @db.VarChar(1000)
+  issuer             String?               @db.VarChar(1000)
+  commonName         String?               @db.VarChar(320)
+  sans               String[]              @default([])
+  serialNumber       String?               @db.VarChar(160)
+  fingerprintSha256  String?               @db.VarChar(160)
+  signatureAlgorithm String?               @db.VarChar(96)
+  publicKeyAlgorithm String?               @db.VarChar(64)
+  publicKeyBits      Int?
+  validFrom          DateTime?
+  validTo            DateTime?
+  remainingDays      Int?
+  tlsVersion         String?               @db.VarChar(32)
+  cipherName         String?               @db.VarChar(96)
+  hostnameVerified   Boolean               @default(false)
+  chainValid         Boolean               @default(false)
+  trustError         String?               @db.Text
+  chain              Json?
+  changeType         SslCertificateChange @default(NONE)
+  previousFingerprint String?              @db.VarChar(160)
+  createdAt          DateTime              @default(now())
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  target       SslMonitorTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, checkedAt])
+  @@index([targetId, checkedAt])
+  @@index([organizationId, status])
+  @@map("ssl_check_results")
+}
+
+/// Per-organization warning thresholds and cadence. Defaults are 30/14/7/1
+/// days and a six-hour scheduled interval.
+model SslMonitoringSettings {
+  organizationId       String   @id @db.Uuid
+  warningThresholdDays Int[]    @default([30, 14, 7, 1])
+  checkIntervalSeconds Int      @default(21600)
+  notificationsEnabled Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("ssl_monitoring_settings")
 }
 
 model Policy {

@@ -37,6 +37,7 @@ import { PoliciesModule } from './policies/policies.module';
 import { RolesModule } from './roles/roles.module';
 import { SecurityModule } from './security/security.module';
 import { SecurityHealthModule } from './security-health/security-health.module';
+import { SslIntelligenceModule } from './ssl-intelligence/ssl-intelligence.module';
 import { UsersModule } from './users/users.module';
 import { WafRulesModule } from './waf-rules/waf-rules.module';
 import { WebsitesModule } from './websites/websites.module';
@@ -77,6 +78,7 @@ const envFilePaths = [path.resolve(__dirname, '../../../.env'), path.resolve(__d
     ComplianceModule,
     ExecutiveModule,
     SecurityHealthModule,
+    SslIntelligenceModule,
     NotificationsModule,
     IntegrationsModule,
     BillingModule,

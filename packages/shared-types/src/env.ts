@@ -366,6 +366,50 @@ export const controlApiEnvSchema = datastoreEnvSchema.extend({
     .min(7)
     .max(3_650)
     .default(7),
+
+  // --- Phase 18 SSL & certificate intelligence ----------------------------
+  // Scheduled TLS checks only ever probe domains the organization has
+  // registered. The sweep interval is a floor; per-target cadence is stored in
+  // ssl_monitoring_settings and defaults to six hours.
+  SSL_MONITOR_ENABLED: booleanFlagSchema(true),
+  SSL_MONITOR_SWEEP_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(60)
+    .max(86_400)
+    .default(900),
+  SSL_MONITOR_INTERVAL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(300)
+    .max(604_800)
+    .default(21_600),
+  SSL_MONITOR_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1_000)
+    .max(60_000)
+    .default(10_000),
+  // Manual rechecks for a target are refused inside this window unless the
+  // caller is retrying a failed check.
+  SSL_MONITOR_MANUAL_COOLDOWN_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(5)
+    .max(3_600)
+    .default(30),
+  SSL_MONITOR_MAX_CONCURRENT: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(20)
+    .default(4),
+  SSL_MONITOR_MAX_TARGETS_PER_SWEEP: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(5_000)
+    .default(250),
 }).merge(eventBusEnvSchema).superRefine(assertProductionSecrets);
 
 export const eventProcessorEnvSchema = datastoreEnvSchema.extend({
