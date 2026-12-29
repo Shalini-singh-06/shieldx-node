@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { controlApiEnvSchema, parseEnv } from '@shieldx/shared-types';
+import { ActivityLogsModule } from './activity-logs/activity-logs.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AiModule } from './ai/ai.module';
 import { ApiSecurityModule } from './api-security/api-security.module';
@@ -68,6 +69,7 @@ const envFilePaths = [path.resolve(__dirname, '../../../.env'), path.resolve(__d
     AiModule,
     IncidentsModule,
     EventsModule,
+    ActivityLogsModule,
     AnalyticsModule,
     SecurityModule,
     ComplianceModule,

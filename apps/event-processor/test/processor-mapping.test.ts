@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { SecurityEventV2 } from '@shieldx/security-contracts';
-import { toSecurityEventCreateInput } from '../src/processor';
+import {
+  sourceReportedReason,
+  toActivityLogCreateInput,
+  toSecurityEventCreateInput,
+} from '../src/processor';
 
 function event(overrides: Partial<SecurityEventV2> = {}): SecurityEventV2 {
   return {
@@ -72,5 +76,88 @@ describe('v2 security event mapping', () => {
     expect(result.method).toBe('GET');
     expect(result.path).toBe('/');
     expect(result.statusCode).toBe(0);
+  });
+});
+
+describe('activity log mapping (Phase 17)', () => {
+  it('stores a live gateway row with the source-reported action and reason', () => {
+    const result = toActivityLogCreateInput(
+      event({
+        action: 'block',
+        statusCode: 403,
+        actionReason: 'SQL injection pattern matched CRS 942100',
+        respondingService: 'shieldx-gateway',
+      }),
+      '22222222-2222-4222-8222-222222222222',
+    );
+
+    expect(result).toMatchObject({
+      organizationId: '11111111-1111-4111-8111-111111111111',
+      websiteId: '22222222-2222-4222-8222-222222222222',
+      requestId: 'fb3a7d5a1052fc6631d02208f55becd8',
+      statusCode: 403,
+      action: 'BLOCKED',
+      actionReason: 'SQL injection pattern matched CRS 942100',
+      respondingService: 'shieldx-gateway',
+      dataSource: 'gateway',
+    });
+    expect(result.metadata).toMatchObject({
+      eventId: 'f1b85aed-5201-46f2-9ffb-325aa6864590',
+      gatewayId: 'gateway-demo-local',
+    });
+  });
+
+  it('never infers a blocked action from a 403 status code', () => {
+    const result = toActivityLogCreateInput(
+      event({ action: 'log', statusCode: 403 }),
+      null,
+    );
+
+    expect(result.statusCode).toBe(403);
+    expect(result.action).toBe('REPORTED');
+  });
+
+  it('keeps unreported fields empty instead of inventing values', () => {
+    const result = toActivityLogCreateInput(
+      event({
+        action: 'allow',
+        statusCode: undefined,
+        method: undefined,
+        path: undefined,
+        metadata: {},
+      }),
+      null,
+    );
+
+    expect(result.action).toBe('ALLOWED');
+    expect(result.statusCode).toBeNull();
+    expect(result.actionReason).toBeNull();
+    expect(result.respondingService).toBeNull();
+    expect(result.responseAt).toBeNull();
+    expect(result.durationMs).toBeNull();
+    expect(result.requestAt.toISOString()).toBe('2026-12-21T04:32:50.799Z');
+  });
+
+  it('derives request time from the response time and measured duration', () => {
+    const result = toActivityLogCreateInput(
+      event({
+        occurredAt: '2026-12-21T04:32:50.799Z',
+        responseAt: '2026-12-21T04:32:50.799Z',
+        durationMs: 125,
+      }),
+      null,
+    );
+
+    expect(result.responseAt?.toISOString()).toBe('2026-12-21T04:32:50.799Z');
+    expect(result.durationMs).toBe(125);
+    expect(result.requestAt.toISOString()).toBe('2026-12-21T04:32:50.674Z');
+  });
+
+  it('falls back to gateway-supplied metadata reasons only', () => {
+    expect(sourceReportedReason(event({ actionReason: undefined, metadata: { reason: 'Reputation score above threshold' } })))
+      .toBe('Reputation score above threshold');
+    expect(sourceReportedReason(event({ actionReason: undefined, metadata: { rule_name: 'SQL Injection Attack' } })))
+      .toBe('SQL Injection Attack');
+    expect(sourceReportedReason(event({ actionReason: undefined, metadata: {} }))).toBeNull();
   });
 });

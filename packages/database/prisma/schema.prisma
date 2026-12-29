@@ -46,6 +46,16 @@ enum LoginOutcome {
   THROTTLED
 }
 
+/// Phase 17: the action a connected service explicitly reported for one
+/// website request. UNKNOWN means no source reported an action, so the UI must
+/// never infer "blocked" (or "allowed") on its own.
+enum ActivityAction {
+  ALLOWED
+  BLOCKED
+  REPORTED
+  UNKNOWN
+}
+
 enum EventAction {
   ALLOW
   BLOCK
@@ -580,6 +590,7 @@ model Organization {
   roles             Role[]
   aiAnalyses        AiAnalysis[]
   aiRecommendations AiRecommendation[]
+  activityLogs      ActivityLog[]
 
   @@index([createdAt])
   @@map("organizations")
@@ -799,6 +810,7 @@ model Website {
   botExceptions     BotException[]
   incidents         Incident[]
   events            SecurityEvent[]
+  activityLogs      ActivityLog[]
   apiEndpoints      ApiEndpoint[]
   apiSpecifications ApiSpecification[]
   apiRouteLimits    ApiRouteLimit[]
@@ -1242,6 +1254,7 @@ model Incident {
   tasks          IncidentTask[]
   statusHistory  IncidentStatusHistory[]
   reports        IncidentReport[]
+  activityLogs   ActivityLog[]
   notifications  IncidentNotification[]
   relationsFrom  IncidentRelation[] @relation("IncidentRelationSource")
   relationsTo    IncidentRelation[] @relation("IncidentRelationTarget")
@@ -2334,4 +2347,41 @@ model SecurityScoreRecommendation {
   @@index([organizationId, createdAt])
   @@index([organizationId, severity, status])
   @@map("security_score_recommendations")
+}
+
+/// Phase 17: one observed website request/response pair reported by a
+/// connected activity source (for example the gateway). Rows are tenant
+/// scoped and never store request or response bodies, credentials, cookies or
+/// payment data. `dataSource` records which connected service reported the
+/// activity.
+model ActivityLog {
+  id                String         @id @default(uuid()) @db.Uuid
+  organizationId    String         @db.Uuid
+  websiteId         String?        @db.Uuid
+  incidentId        String?        @db.Uuid
+  requestId         String         @default("") @db.VarChar(128)
+  method            String         @default("") @db.VarChar(16)
+  path              String         @default("") @db.VarChar(2048)
+  requestAt         DateTime
+  responseAt        DateTime?
+  durationMs        Int?
+  statusCode        Int?
+  action            ActivityAction @default(UNKNOWN)
+  actionReason      String?        @db.VarChar(500)
+  respondingService String?        @db.VarChar(160)
+  dataSource        String         @db.VarChar(64)
+  metadata          Json           @default("{}")
+  createdAt         DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  incident     Incident?    @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, requestAt])
+  @@index([organizationId, websiteId, requestAt])
+  @@index([organizationId, statusCode])
+  @@index([organizationId, action])
+  @@index([organizationId, dataSource])
+  @@index([organizationId, requestId])
+  @@map("activity_logs")
 }

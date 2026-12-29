@@ -1,4 +1,5 @@
 import {
+  ActivityAction,
   withOrganizationContext,
   type DatabaseTransaction,
   type EventAction,
@@ -95,6 +96,90 @@ export function toSecurityEventCreateInput(
     action: toDbAction(event.action),
     severity: toDbSeverity(event.severity),
     metadata: sanitizeEventMetadata(event.metadata) as Prisma.InputJsonValue,
+  };
+}
+
+/**
+ * Maps the source-reported event action onto the activity action shown on the
+ * Activity Logs screen. This is a translation of the producer's own decision,
+ * never a guess from the HTTP status code: a 403 stays REPORTED unless the
+ * source said "block".
+ */
+export function toActivityAction(action: SecurityEventV2['action']): ActivityAction {
+  switch (action) {
+    case 'allow':
+      return ActivityAction.ALLOWED;
+    case 'block':
+      return ActivityAction.BLOCKED;
+    case 'challenge':
+    case 'log':
+      return ActivityAction.REPORTED;
+    default:
+      return ActivityAction.UNKNOWN;
+  }
+}
+
+/**
+ * Returns the reason the producer reported, if any. Falls back to the
+ * source-supplied `reason`/`rule_name` metadata used by the gateway; it never
+ * synthesizes a reason from the status code or the action.
+ */
+export function sourceReportedReason(event: SecurityEventV2): string | null {
+  const candidates: unknown[] = [
+    event.actionReason,
+    event.metadata?.reason,
+    event.metadata?.rule_name,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const reason = candidate.trim();
+    if (reason.length > 0) {
+      return reason.slice(0, 500);
+    }
+  }
+  return null;
+}
+
+/**
+ * Phase 17: builds the Activity Logs row for a canonical gateway event. Fields
+ * the producer did not report stay null/empty so the UI can render
+ * "Not available" instead of inventing request details.
+ */
+export function toActivityLogCreateInput(
+  event: SecurityEventV2,
+  websiteId: string | null,
+): Prisma.ActivityLogUncheckedCreateInput {
+  const occurredAt = new Date(event.occurredAt);
+  const responseAt = event.responseAt ? new Date(event.responseAt) : null;
+  const durationMs = event.durationMs ?? null;
+  const responseOrRecordedAt = responseAt ?? occurredAt;
+  const requestAt =
+    durationMs === null
+      ? occurredAt
+      : new Date(responseOrRecordedAt.getTime() - durationMs);
+
+  return {
+    organizationId: event.organizationId,
+    websiteId,
+    requestId: event.requestId,
+    method: event.method ?? '',
+    path: event.path ?? '',
+    requestAt,
+    responseAt,
+    durationMs,
+    statusCode: event.statusCode ?? null,
+    action: toActivityAction(event.action),
+    actionReason: sourceReportedReason(event),
+    respondingService: event.respondingService ?? null,
+    dataSource: 'gateway',
+    metadata: {
+      eventId: event.eventId,
+      gatewayId: event.gatewayId,
+      ruleId: event.ruleId,
+      category: event.category,
+    },
   };
 }
 
@@ -197,6 +282,11 @@ export class EventProcessor {
         try {
           await tx.securityEvent.create({
             data: toSecurityEventCreateInput(event, websiteId),
+          });
+          // Phase 17: the same event is the source of truth for the website
+          // activity log, written in the same transaction as the security event.
+          await tx.activityLog.create({
+            data: toActivityLogCreateInput(event, websiteId),
           });
           return true;
         } catch (error) {
@@ -317,12 +407,44 @@ export class EventProcessor {
       return;
     }
 
-    await withOrganizationContext(
+    const incidentId = await withOrganizationContext(
       this.options.prisma,
       event.organizationId,
       null,
       (tx) => this.upsertIncident(tx, candidate),
     );
+
+    await withOrganizationContext(
+      this.options.prisma,
+      event.organizationId,
+      null,
+      (tx) => this.linkActivityLogs(tx, event.organizationId, candidate.eventIds, incidentId),
+    );
+  }
+
+  /**
+   * Phase 17: activity rows already exist for the contributing events, so the
+   * related incident is linked by the event id stored in each row's metadata.
+   */
+  private async linkActivityLogs(
+    tx: DatabaseTransaction,
+    organizationId: string,
+    eventIds: string[],
+    incidentId: string,
+  ): Promise<void> {
+    if (eventIds.length === 0) {
+      return;
+    }
+    await tx.activityLog.updateMany({
+      where: {
+        organizationId,
+        incidentId: null,
+        OR: eventIds.map((eventId) => ({
+          metadata: { path: ['eventId'], equals: eventId },
+        })),
+      },
+      data: { incidentId },
+    });
   }
 
   private async nextIncidentNumber(
@@ -342,7 +464,7 @@ export class EventProcessor {
   private async upsertIncident(
     tx: DatabaseTransaction,
     candidate: IncidentCandidate,
-  ): Promise<void> {
+  ): Promise<string> {
     const existing = await tx.incident.findFirst({
       where: {
         organizationId: candidate.organizationId,
@@ -399,7 +521,7 @@ export class EventProcessor {
         },
         'Incident created from correlated security events',
       );
-      return;
+      return incident.id;
     }
 
     if (severityRank[severity] > severityRank[existing.severity]) {
@@ -427,5 +549,6 @@ export class EventProcessor {
         },
       });
     }
+    return existing.id;
   }
 }
