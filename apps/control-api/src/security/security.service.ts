@@ -242,9 +242,20 @@ export class SecurityService extends ScopedService {
       const actionCounts = Object.fromEntries(
         actionGroups.map((row) => [row.action, row._count._all]),
       ) as Record<string, number>;
+      // Protection is derived from each website's own telemetry snapshot, the
+      // same source the website detail page uses. Otherwise a verified site
+      // whose gateway has gone offline would still be counted as protected here
+      // while its detail page reports Configuration Pending.
+      const telemetryByWebsite = new Map<string, { status: string }>();
+      for (const website of websites) {
+        telemetryByWebsite.set(
+          website.id,
+          await this.gateways.websiteTelemetryInTransaction(tx, access.organizationId, website.id),
+        );
+      }
       const derived = websites.map((website) => ({
         ...website,
-        protection: deriveProtectionState(website),
+        protection: deriveProtectionState(website, telemetryByWebsite.get(website.id)),
       }));
 
       const environmentSummary = (Object.values(EnvironmentType) as EnvironmentType[]).map(

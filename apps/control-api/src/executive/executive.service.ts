@@ -24,6 +24,7 @@ import {
   type ComplianceSummaryResult,
 } from '../compliance/compliance.service';
 import { DatabaseService } from '../database/database.service';
+import { GatewayTelemetryService } from '../gateway-health/gateway-telemetry.service';
 import { buildPdf } from '../security/pdf';
 import type {
   CreateExecutiveReportInput,
@@ -52,6 +53,8 @@ type WebsiteRow = {
   onboardingFailureReason: string | null;
   createdAt: Date;
   updatedAt: Date;
+  /** Current gateway telemetry status, populated only for live (as-of-now) views. */
+  telemetryStatus?: string;
 };
 
 type IncidentRow = {
@@ -282,7 +285,10 @@ function isGatewayVerified(website: WebsiteRow): boolean {
   return (
     website.onboardingState === 'protected' &&
     website.proxyStatus === 'routing' &&
-    website.trafficVerifiedAt !== null
+    website.trafficVerifiedAt !== null &&
+    // A verified gateway that has since gone offline is not enforcing
+    // protection right now. Historical views leave this undefined.
+    website.telemetryStatus !== 'OFFLINE'
   );
 }
 
@@ -636,7 +642,10 @@ function riskFactors(
 
 @Injectable()
 export class ExecutiveService extends ScopedService {
-  constructor(database: DatabaseService) {
+  constructor(
+    database: DatabaseService,
+    private readonly gateways: GatewayTelemetryService,
+  ) {
     super(database);
   }
 
@@ -754,7 +763,22 @@ export class ExecutiveService extends ScopedService {
         }),
       ]);
 
-    const productionWebsites = websites.filter(
+    // Live views use current gateway telemetry so an offline gateway cannot
+    // keep reporting as protected. Historical views keep the stored
+    // verification timestamp because telemetry is not retained per snapshot.
+    const websiteRows = websites as WebsiteRow[];
+    if (Math.abs(Date.now() - to.getTime()) <= 5 * 60 * 1000) {
+      for (const website of websiteRows) {
+        const telemetry = await this.gateways.websiteTelemetryInTransaction(
+          tx,
+          organizationId,
+          website.id,
+        );
+        website.telemetryStatus = telemetry.status;
+      }
+    }
+
+    const productionWebsites = websiteRows.filter(
       (website) => website.environment === EnvironmentType.PRODUCTION,
     );
     const productionIds = new Set(productionWebsites.map((website) => website.id));
@@ -769,13 +793,13 @@ export class ExecutiveService extends ScopedService {
     const consider = (value: Date | null | undefined) => {
       if (value && (!latestDataAt || value > latestDataAt)) latestDataAt = value;
     };
-    for (const website of websites) consider(website.lastTrafficAt);
+    for (const website of websiteRows) consider(website.lastTrafficAt);
     for (const incident of incidents) consider(incident.updatedAt);
     for (const finding of findings) consider(finding.lastSeenAt);
     for (const control of controls) consider(control.updatedAt);
 
     return {
-      websites: websites as WebsiteRow[],
+      websites: websiteRows,
       incidents: incidents as IncidentRow[],
       findings: findings as FindingRow[],
       controls,
