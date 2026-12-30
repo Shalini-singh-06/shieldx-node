@@ -365,6 +365,45 @@ enum ApiSchemaStatus {
   INVALID
 }
 
+/// Phase 19 API attack surface. Every endpoint records where it came from so
+/// the UI never presents a passive observation as complete documentation.
+enum ApiDiscoverySource {
+  OPENAPI_IMPORT
+  GATEWAY_TELEMETRY
+  MANUAL_ENTRY
+  APPLICATION_INVENTORY
+}
+
+enum ApiEndpointStatus {
+  ACTIVE
+  INACTIVE
+  DEPRECATED
+  UNVERIFIED
+}
+
+enum ApiChangeType {
+  ENDPOINT_ADDED
+  ENDPOINT_REMOVED
+  TRAFFIC_OBSERVED
+  METHOD_CHANGED
+  PARAMETER_ADDED
+  PARAMETER_REMOVED
+  REQUEST_SCHEMA_CHANGED
+  RESPONSE_SCHEMA_CHANGED
+  AUTH_CHANGED
+  STATUS_CHANGED
+}
+
+/// Distinguishes a confirmed specification diff from a passive observation, a
+/// telemetry gap, or a removal that still needs runtime verification.
+enum ApiChangeConfidence {
+  CONFIRMED_SCHEMA_CHANGE
+  OBSERVED_TRAFFIC_CHANGE
+  MISSING_TELEMETRY
+  UNVERIFIED_REMOVAL
+  MANUAL_OVERRIDE
+}
+
 enum ReportFormat {
   PDF
   CSV
@@ -607,6 +646,9 @@ model Organization {
   threatIndicators  ThreatIndicator[]
   apiEndpoints      ApiEndpoint[]
   apiSpecifications ApiSpecification[]
+  apiEndpointSources ApiEndpointSource[]
+  apiEndpointSnapshots ApiEndpointSnapshot[]
+  apiEndpointChanges ApiEndpointChange[]
   apiPolicy         ApiPolicy?
   apiRouteLimits    ApiRouteLimit[]
   apiFindings       ApiFinding[]
@@ -852,6 +894,8 @@ model Website {
   activityLogs      ActivityLog[]
   apiEndpoints      ApiEndpoint[]
   apiSpecifications ApiSpecification[]
+  apiEndpointSnapshots ApiEndpointSnapshot[]
+  apiEndpointChanges ApiEndpointChange[]
   apiRouteLimits    ApiRouteLimit[]
   apiFindings       ApiFinding[]
   policies          Policy[]
@@ -2035,6 +2079,7 @@ model ApiEndpoint {
   version         String          @default("v1") @db.VarChar(32)
   operationId     String          @default("") @db.VarChar(200)
   authRequired    Boolean         @default(true)
+  authScheme      String?         @db.VarChar(64)
   rateLimited     Boolean         @default(false)
   sensitive       Boolean         @default(false)
   enabled         Boolean         @default(true)
@@ -2042,6 +2087,21 @@ model ApiEndpoint {
   requestSchema   Json            @default("{}")
   responseSchema  Json            @default("{}")
   tags            String[]        @default([])
+  /// Phase 19 attack-surface metadata. Parameter and content-type fields only
+  /// hold names, never values. `confidence` is 0-100 and `documented`/
+  /// `observed` describe evidence, not a security judgement.
+  discoverySource ApiDiscoverySource @default(OPENAPI_IMPORT)
+  confidence      Int             @default(50)
+  status          ApiEndpointStatus @default(UNVERIFIED)
+  documented      Boolean         @default(false)
+  observed        Boolean         @default(false)
+  deprecated      Boolean         @default(false)
+  queryParameters    String[]     @default([])
+  pathParameters     String[]     @default([])
+  requestContentTypes String[]    @default([])
+  responseContentTypes String[]   @default([])
+  firstDiscoveredAt DateTime      @default(now())
+  lastChangedAt   DateTime?
   requestCount    Int             @default(0)
   errorCount      Int             @default(0)
   lastStatus      Int?
@@ -2054,12 +2114,93 @@ model ApiEndpoint {
   website       Website?          @relation(fields: [websiteId], references: [id], onDelete: SetNull)
   specification ApiSpecification? @relation(fields: [specificationId], references: [id], onDelete: SetNull)
   findings      ApiFinding[]
+  sources       ApiEndpointSource[]
+  snapshots     ApiEndpointSnapshot[]
+  changes       ApiEndpointChange[]
 
   @@unique([organizationId, method, path, version])
   @@index([organizationId, path])
   @@index([organizationId, websiteId])
   @@index([organizationId, sensitive])
+  @@index([organizationId, discoverySource])
+  @@index([organizationId, status])
+  @@index([organizationId, firstDiscoveredAt])
   @@map("api_endpoints")
+}
+
+/// One evidence source for an endpoint. An endpoint can be both documented
+/// (OpenAPI import) and observed (gateway telemetry); neither claim overrides
+/// the other.
+model ApiEndpointSource {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @db.Uuid
+  endpointId     String             @db.Uuid
+  source         ApiDiscoverySource
+  confidence     Int                @default(50)
+  firstObservedAt DateTime          @default(now())
+  lastObservedAt  DateTime?
+  evidence       Json               @default("{}")
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  endpoint     ApiEndpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@unique([endpointId, source])
+  @@index([organizationId, source])
+  @@map("api_endpoint_sources")
+}
+
+/// Immutable bounded definition captured at each discovery/import event.
+/// Definitions contain parameter names and schema field descriptors only.
+model ApiEndpointSnapshot {
+  id              String             @id @default(uuid()) @db.Uuid
+  organizationId  String             @db.Uuid
+  endpointId      String?            @db.Uuid
+  websiteId       String?            @db.Uuid
+  specificationId String?            @db.Uuid
+  source          ApiDiscoverySource
+  method          String             @db.VarChar(16)
+  path            String             @db.VarChar(500)
+  version         String             @db.VarChar(32)
+  definition      Json               @default("{}")
+  contentHash     String             @db.VarChar(128)
+  capturedAt      DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  endpoint     ApiEndpoint? @relation(fields: [endpointId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, capturedAt])
+  @@index([organizationId, endpointId, capturedAt])
+  @@index([organizationId, specificationId])
+  @@map("api_endpoint_snapshots")
+}
+
+/// Detected change with old/new values for the comparison view. A specification
+/// removal is recorded as an unverified runtime removal, never as proof that
+/// the endpoint stopped serving traffic.
+model ApiEndpointChange {
+  id              String             @id @default(uuid()) @db.Uuid
+  organizationId  String             @db.Uuid
+  endpointId      String?            @db.Uuid
+  websiteId       String?            @db.Uuid
+  specificationId String?            @db.Uuid
+  changeType      ApiChangeType
+  confidence      ApiChangeConfidence
+  message         String             @default("") @db.VarChar(500)
+  previous        Json               @default("{}")
+  current         Json               @default("{}")
+  detectedAt      DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  website      Website?     @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  endpoint     ApiEndpoint? @relation(fields: [endpointId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, detectedAt])
+  @@index([organizationId, endpointId, detectedAt])
+  @@index([organizationId, specificationId])
+  @@map("api_endpoint_changes")
 }
 
 /// Organization-level API security configuration. The gateway receives a

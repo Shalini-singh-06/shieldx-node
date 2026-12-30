@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   ApiAction,
+  ApiChangeConfidence,
+  ApiChangeType,
+  ApiDiscoverySource,
+  ApiEndpointStatus,
   ApiFindingStatus,
   ApiFindingType,
   ApiPolicyMode,
@@ -22,6 +26,14 @@ import {
 } from '../common/tenancy/scoped.helpers';
 import { ScopedService } from '../common/tenancy/scoped.service';
 import { DatabaseService } from '../database/database.service';
+import {
+  SOURCE_CONFIDENCE,
+  canonicalJson,
+  deriveStatus,
+  endpointDefinition,
+  definitionHash,
+  isFresh,
+} from './api-attack-surface.shared';
 import type {
   ApiEndpointQuery,
   ApiFindingQuery,
@@ -77,8 +89,14 @@ interface ParsedEndpoint {
   version: string;
   operationId: string;
   authRequired: boolean;
+  authScheme: string | null;
   sensitive: boolean;
+  deprecated: boolean;
   tags: string[];
+  queryParameters: string[];
+  pathParameters: string[];
+  requestContentTypes: string[];
+  responseContentTypes: string[];
   requestSchema: Prisma.InputJsonValue;
   responseSchema: Prisma.InputJsonValue;
   schemaStatus: ApiSchemaStatus;
@@ -185,6 +203,111 @@ function isSensitivePath(path: string, tags: string[]): boolean {
   return tags.some((tag) => SENSITIVE_PATH.test(`/${tag}`));
 }
 
+const MAX_MEDIA_TYPES = 12;
+const MAX_PARAMETERS = 64;
+const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+*-]+$/i;
+
+function stringList(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed || trimmed.length > 120) continue;
+    seen.add(trimmed);
+    if (seen.size >= limit) break;
+  }
+  return [...seen];
+}
+
+function mediaTypes(value: unknown): string[] {
+  const record = asRecord(value);
+  if (!record) {
+    return [];
+  }
+  return Object.keys(record)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length <= 120 && MEDIA_TYPE.test(entry))
+    .slice(0, MAX_MEDIA_TYPES);
+}
+
+/** Picks application/json when present, otherwise the first media type. */
+function preferredMedia(value: unknown): Record<string, unknown> | null {
+  const record = asRecord(value);
+  if (!record) {
+    return null;
+  }
+  return (
+    asRecord(record['application/json']) ??
+    asRecord(record['application/*+json']) ??
+    asRecord(Object.values(record)[0])
+  );
+}
+
+function collectParameters(
+  pathItem: Record<string, unknown>,
+  operation: Record<string, unknown>,
+  path: string,
+): { query: string[]; path: string[] } {
+  const query = new Set<string>();
+  const pathParameters = new Set<string>();
+  const sources = [pathItem.parameters, operation.parameters];
+  for (const source of sources) {
+    if (!Array.isArray(source)) continue;
+    for (const raw of source) {
+      const parameter = asRecord(raw);
+      if (!parameter) continue;
+      const name = String(parameter.name ?? '').trim();
+      const location = String(parameter.in ?? '').trim().toLowerCase();
+      if (!name || name.length > 120) continue;
+      if (location === 'query' && query.size < MAX_PARAMETERS) query.add(name);
+      if (location === 'path' && pathParameters.size < MAX_PARAMETERS) pathParameters.add(name);
+    }
+  }
+  // OpenAPI path templates are authoritative for path parameter names even
+  // when the parameters array is incomplete.
+  for (const name of templateParameters(path)) {
+    if (pathParameters.size >= MAX_PARAMETERS) break;
+    pathParameters.add(name);
+  }
+  return { query: [...query], path: [...pathParameters] };
+}
+
+function securityScheme(
+  operation: Record<string, unknown>,
+  document: Record<string, unknown>,
+): { required: boolean; scheme: string | null } {
+  const security = Array.isArray(operation.security)
+    ? operation.security
+    : Array.isArray(document.security)
+      ? document.security
+      : null;
+  if (!security) {
+    // No security block at all: required by default, scheme unknown.
+    return { required: true, scheme: null };
+  }
+  if (security.length === 0) {
+    return { required: false, scheme: null };
+  }
+  for (const requirement of security) {
+    const record = asRecord(requirement);
+    const scheme = Object.keys(record ?? {})[0];
+    if (scheme) {
+      return { required: true, scheme: scheme.trim().slice(0, 64) };
+    }
+  }
+  return { required: true, scheme: null };
+}
+
+function templateParameters(path: string): string[] {
+  return [...path.matchAll(/\{([^}/]{1,120})\}/g)]
+    .map((match) => (match[1] ?? '').trim())
+    .filter((name) => name.length > 0)
+    .slice(0, MAX_PARAMETERS);
+}
+
 function parseSpecification(document: Record<string, unknown>): ParsedSpecification {
   const info = asRecord(document.info) ?? {};
   const title = String(info.title ?? '').trim().slice(0, 160);
@@ -222,24 +345,39 @@ function parseSpecification(document: Record<string, unknown>): ParsedSpecificat
         : [];
       const requestBody = asRecord(operation.requestBody);
       const requestContent = asRecord(requestBody?.content);
-      const requestMedia =
-        asRecord(requestContent?.['application/json']) ??
-        asRecord(requestContent?.['application/*+json']);
+      const requestMedia = preferredMedia(requestBody?.content);
       const requestSchema = describeSchema(requestMedia?.schema);
+      const parameters = collectParameters(item, operation, path);
+      const v2Body = Array.isArray(operation.parameters)
+        ? operation.parameters
+            .map((entry) => asRecord(entry))
+            .find((entry) => String(entry?.in ?? '').toLowerCase() === 'body')
+        : null;
+      if (!requestMedia && v2Body) {
+        const described = describeSchema(v2Body.schema);
+        if (Object.keys(described as object).length > 0) {
+          Object.assign(requestSchema as object, described as object);
+        }
+      }
 
       const responses = asRecord(operation.responses) ?? {};
       const successResponse =
-        asRecord(responses['200']) ?? asRecord(responses['201']) ?? asRecord(responses['2XX']);
-      const responseContent = asRecord(successResponse?.content);
-      const responseMedia = asRecord(responseContent?.['application/json']);
+        asRecord(responses['200']) ??
+        asRecord(responses['201']) ??
+        asRecord(responses['2XX']) ??
+        asRecord(responses['default']);
+      const responseMedia = preferredMedia(successResponse?.content);
       const responseSchema = describeSchema(responseMedia?.schema);
+      const requestMediaTypes = requestContent
+        ? mediaTypes(requestContent)
+        : stringList(operation.consumes ?? document.consumes, MAX_MEDIA_TYPES);
+      const responseContent = asRecord(successResponse?.content);
+      const responseMediaTypes = responseContent
+        ? mediaTypes(responseContent)
+        : stringList(operation.produces ?? document.produces, MAX_MEDIA_TYPES);
 
-      const security = operation.security;
-      const authRequired = Array.isArray(security)
-        ? security.length > 0
-        : document.security !== undefined
-          ? Boolean(document.security)
-          : true;
+      const auth = securityScheme(operation, document);
+      const deprecated = operation.deprecated === true;
 
       endpoints.push({
         method: method.toUpperCase(),
@@ -254,9 +392,15 @@ function parseSpecification(document: Record<string, unknown>): ParsedSpecificat
         operationId: String(operation.operationId ?? '')
           .trim()
           .slice(0, 200),
-        authRequired,
+        authRequired: auth.required,
+        authScheme: auth.scheme,
         sensitive: isSensitivePath(path, tags),
+        deprecated,
         tags,
+        queryParameters: parameters.query,
+        pathParameters: parameters.path,
+        requestContentTypes: requestMediaTypes,
+        responseContentTypes: responseMediaTypes,
         requestSchema,
         responseSchema: asRecord(responseSchema)
           ? (responseSchema as Prisma.InputJsonValue)
@@ -295,6 +439,130 @@ function presentPolicy(row: ApiPolicy | null, organizationId: string) {
     };
   }
   return { ...row, persisted: true };
+}
+
+interface ChangeDraft {
+  changeType: ApiChangeType;
+  message: string;
+  previous: Prisma.InputJsonValue;
+  current: Prisma.InputJsonValue;
+}
+
+interface ComparableEndpoint {
+  authRequired: boolean;
+  authScheme: string | null;
+  deprecated: boolean;
+  queryParameters: string[];
+  pathParameters: string[];
+  requestContentTypes: string[];
+  responseContentTypes: string[];
+  requestSchema: unknown;
+  responseSchema: unknown;
+}
+
+function diffEndpointDefinitions(
+  existing: ComparableEndpoint,
+  next: ReturnType<typeof endpointDefinition>,
+): ChangeDraft[] {
+  const drafts: ChangeDraft[] = [];
+  if (existing.authRequired !== next.authRequired || (existing.authScheme ?? null) !== next.authScheme) {
+    drafts.push({
+      changeType: ApiChangeType.AUTH_CHANGED,
+      message: 'Authentication requirement or scheme changed in the specification.',
+      previous: {
+        authRequired: existing.authRequired,
+        authScheme: existing.authScheme,
+      },
+      current: { authRequired: next.authRequired, authScheme: next.authScheme },
+    });
+  }
+  const previousParameters = {
+    queryParameters: [...existing.queryParameters].sort(),
+    pathParameters: [...existing.pathParameters].sort(),
+  };
+  const currentParameters = {
+    queryParameters: next.queryParameters,
+    pathParameters: next.pathParameters,
+  };
+  const addedParameters = [
+    ...currentParameters.queryParameters.filter(
+      (name) => !previousParameters.queryParameters.includes(name),
+    ),
+    ...currentParameters.pathParameters.filter(
+      (name) => !previousParameters.pathParameters.includes(name),
+    ),
+  ];
+  const removedParameters = [
+    ...previousParameters.queryParameters.filter(
+      (name) => !currentParameters.queryParameters.includes(name),
+    ),
+    ...previousParameters.pathParameters.filter(
+      (name) => !currentParameters.pathParameters.includes(name),
+    ),
+  ];
+  if (addedParameters.length > 0) {
+    drafts.push({
+      changeType: ApiChangeType.PARAMETER_ADDED,
+      message: `Parameter added: ${addedParameters.slice(0, 10).join(', ')}.`,
+      previous: previousParameters,
+      current: currentParameters,
+    });
+  }
+  if (removedParameters.length > 0) {
+    drafts.push({
+      changeType: ApiChangeType.PARAMETER_REMOVED,
+      message: `Parameter removed: ${removedParameters.slice(0, 10).join(', ')}.`,
+      previous: previousParameters,
+      current: currentParameters,
+    });
+  }
+  if (
+    canonicalJson(existing.requestSchema) !== canonicalJson(next.requestSchema) ||
+    canonicalJson([...existing.requestContentTypes].sort()) !==
+      canonicalJson(next.requestContentTypes)
+  ) {
+    drafts.push({
+      changeType: ApiChangeType.REQUEST_SCHEMA_CHANGED,
+      message: 'Request schema or request content types changed in the specification.',
+      previous: {
+        schema: existing.requestSchema,
+        contentTypes: [...existing.requestContentTypes].sort(),
+      } as unknown as Prisma.InputJsonValue,
+      current: {
+        schema: next.requestSchema,
+        contentTypes: next.requestContentTypes,
+      } as unknown as Prisma.InputJsonValue,
+    });
+  }
+  if (
+    canonicalJson(existing.responseSchema) !== canonicalJson(next.responseSchema) ||
+    canonicalJson([...existing.responseContentTypes].sort()) !==
+      canonicalJson(next.responseContentTypes)
+  ) {
+    drafts.push({
+      changeType: ApiChangeType.RESPONSE_SCHEMA_CHANGED,
+      message: 'Response schema or response content types changed in the specification.',
+      previous: {
+        schema: existing.responseSchema,
+        contentTypes: [...existing.responseContentTypes].sort(),
+      } as unknown as Prisma.InputJsonValue,
+      current: {
+        schema: next.responseSchema,
+        contentTypes: next.responseContentTypes,
+      } as unknown as Prisma.InputJsonValue,
+    });
+  }
+  if (existing.deprecated !== next.deprecated) {
+    drafts.push({
+      changeType: ApiChangeType.STATUS_CHANGED,
+      message: next.deprecated
+        ? 'The specification now marks this operation as deprecated.'
+        : 'The specification no longer marks this operation as deprecated.',
+      previous: { deprecated: existing.deprecated },
+      current: { deprecated: next.deprecated },
+    });
+  }
+  return drafts;
 }
 
 @Injectable()
@@ -518,13 +786,21 @@ export class ApiSecurityService extends ScopedService {
     }
     return this.run(access, auth, async (tx) => {
       await this.assertWebsite(tx, access, input.websiteId ?? null);
+      const previousSpecification = await tx.apiSpecification.findFirst({
+        where: {
+          organizationId: access.organizationId,
+          websiteId: input.websiteId ?? null,
+          name: input.name,
+        },
+        orderBy: [{ createdAt: 'desc' }],
+      });
       const specification = await tx.apiSpecification.create({
         data: {
           organizationId: access.organizationId,
           websiteId: input.websiteId ?? null,
           name: input.name,
           version: input.version,
-          format: typeof input.document === 'string' ? 'openapi-json' : 'openapi-json',
+          format: 'openapi-json',
           endpointCount: parsed.endpoints.length,
           contentHash: parsed.contentHash,
           document: document as Prisma.InputJsonValue,
@@ -533,47 +809,225 @@ export class ApiSecurityService extends ScopedService {
         },
       });
 
+      const now = new Date();
+      let added = 0;
+      let changed = 0;
+
       for (const endpoint of parsed.endpoints) {
-        await tx.apiEndpoint.upsert({
-          where: {
-            organizationId_method_path_version: {
-              organizationId: access.organizationId,
-              method: endpoint.method,
-              path: endpoint.path,
-              version: endpoint.version,
-            },
-          },
-          create: {
+        const definition = endpointDefinition(endpoint);
+        const key = {
+          organizationId_method_path_version: {
             organizationId: access.organizationId,
-            websiteId: input.websiteId ?? null,
-            specificationId: specification.id,
             method: endpoint.method,
             path: endpoint.path,
-            name: endpoint.name,
-            description: endpoint.description,
             version: endpoint.version,
-            operationId: endpoint.operationId,
-            authRequired: endpoint.authRequired,
-            sensitive: endpoint.sensitive,
-            schemaStatus: endpoint.schemaStatus,
-            requestSchema: endpoint.requestSchema,
-            responseSchema: endpoint.responseSchema,
-            tags: endpoint.tags,
+          },
+        };
+        const existing = await tx.apiEndpoint.findUnique({ where: key });
+        const status = deriveStatus({
+          deprecated: endpoint.deprecated,
+          documented: true,
+          observed: existing?.observed ?? false,
+          lastSeenAt: existing?.lastSeenAt ?? null,
+          now,
+        });
+        const record = existing
+          ? await tx.apiEndpoint.update({
+              where: { id: existing.id },
+              data: {
+                specificationId: specification.id,
+                websiteId: input.websiteId ?? null,
+                name: endpoint.name,
+                description: endpoint.description,
+                operationId: endpoint.operationId,
+                authRequired: endpoint.authRequired,
+                authScheme: endpoint.authScheme,
+                sensitive: endpoint.sensitive,
+                schemaStatus: endpoint.schemaStatus,
+                requestSchema: endpoint.requestSchema,
+                responseSchema: endpoint.responseSchema,
+                tags: endpoint.tags,
+                queryParameters: endpoint.queryParameters,
+                pathParameters: endpoint.pathParameters,
+                requestContentTypes: endpoint.requestContentTypes,
+                responseContentTypes: endpoint.responseContentTypes,
+                deprecated: endpoint.deprecated,
+                documented: true,
+                discoverySource:
+                  existing.discoverySource === ApiDiscoverySource.OPENAPI_IMPORT
+                    ? ApiDiscoverySource.OPENAPI_IMPORT
+                    : existing.discoverySource,
+                confidence: Math.max(existing.confidence, SOURCE_CONFIDENCE.OPENAPI_IMPORT),
+                status,
+              },
+            })
+          : await tx.apiEndpoint.create({
+              data: {
+                organizationId: access.organizationId,
+                websiteId: input.websiteId ?? null,
+                specificationId: specification.id,
+                method: endpoint.method,
+                path: endpoint.path,
+                name: endpoint.name,
+                description: endpoint.description,
+                version: endpoint.version,
+                operationId: endpoint.operationId,
+                authRequired: endpoint.authRequired,
+                authScheme: endpoint.authScheme,
+                sensitive: endpoint.sensitive,
+                schemaStatus: endpoint.schemaStatus,
+                requestSchema: endpoint.requestSchema,
+                responseSchema: endpoint.responseSchema,
+                tags: endpoint.tags,
+                queryParameters: endpoint.queryParameters,
+                pathParameters: endpoint.pathParameters,
+                requestContentTypes: endpoint.requestContentTypes,
+                responseContentTypes: endpoint.responseContentTypes,
+                deprecated: endpoint.deprecated,
+                documented: true,
+                observed: false,
+                discoverySource: ApiDiscoverySource.OPENAPI_IMPORT,
+                confidence: SOURCE_CONFIDENCE.OPENAPI_IMPORT,
+                status,
+                firstDiscoveredAt: now,
+                firstSeenAt: now,
+              },
+            });
+
+        if (!existing) {
+          added += 1;
+          await this.recordEndpointChange(tx, {
+            organizationId: access.organizationId,
+            endpointId: record.id,
+            websiteId: record.websiteId,
+            specificationId: specification.id,
+            changeType: ApiChangeType.ENDPOINT_ADDED,
+            confidence: ApiChangeConfidence.CONFIRMED_SCHEMA_CHANGE,
+            message: `${endpoint.method} ${endpoint.path} was added to the imported specification.`,
+            previous: {},
+            current: definition as unknown as Prisma.InputJsonValue,
+            detectedAt: now,
+          });
+        } else {
+          const drafts = diffEndpointDefinitions(existing, definition);
+          if (drafts.length > 0) {
+            changed += 1;
+            await tx.apiEndpoint.update({
+              where: { id: record.id },
+              data: { lastChangedAt: now },
+            });
+            for (const draft of drafts) {
+              await this.recordEndpointChange(tx, {
+                organizationId: access.organizationId,
+                endpointId: record.id,
+                websiteId: record.websiteId,
+                specificationId: specification.id,
+                changeType: draft.changeType,
+                confidence: ApiChangeConfidence.CONFIRMED_SCHEMA_CHANGE,
+                message: draft.message,
+                previous: draft.previous,
+                current: draft.current,
+                detectedAt: now,
+              });
+            }
+          }
+        }
+
+        await tx.apiEndpointSource.upsert({
+          where: { endpointId_source: { endpointId: record.id, source: ApiDiscoverySource.OPENAPI_IMPORT } },
+          create: {
+            organizationId: access.organizationId,
+            endpointId: record.id,
+            source: ApiDiscoverySource.OPENAPI_IMPORT,
+            confidence: SOURCE_CONFIDENCE.OPENAPI_IMPORT,
+            firstObservedAt: now,
+            lastObservedAt: now,
+            evidence: { specificationId: specification.id, specificationVersion: specification.version },
           },
           update: {
-            specificationId: specification.id,
-            websiteId: input.websiteId ?? null,
-            name: endpoint.name,
-            description: endpoint.description,
-            operationId: endpoint.operationId,
-            authRequired: endpoint.authRequired,
-            sensitive: endpoint.sensitive,
-            schemaStatus: endpoint.schemaStatus,
-            requestSchema: endpoint.requestSchema,
-            responseSchema: endpoint.responseSchema,
-            tags: endpoint.tags,
+            confidence: SOURCE_CONFIDENCE.OPENAPI_IMPORT,
+            lastObservedAt: now,
+            evidence: { specificationId: specification.id, specificationVersion: specification.version },
           },
         });
+
+        await tx.apiEndpointSnapshot.create({
+          data: {
+            organizationId: access.organizationId,
+            endpointId: record.id,
+            websiteId: record.websiteId,
+            specificationId: specification.id,
+            source: ApiDiscoverySource.OPENAPI_IMPORT,
+            method: record.method,
+            path: record.path,
+            version: record.version,
+            definition: definition as unknown as Prisma.InputJsonValue,
+            contentHash: definitionHash(definition),
+            capturedAt: now,
+          },
+        });
+      }
+
+      // A previous version of the same named specification is the only safe
+      // source for "removed from specification" detection. Runtime removal is
+      // never inferred from this diff.
+      let removed = 0;
+      if (previousSpecification) {
+        const previousSnapshots = await tx.apiEndpointSnapshot.findMany({
+          where: {
+            organizationId: access.organizationId,
+            specificationId: previousSpecification.id,
+          },
+          orderBy: [{ capturedAt: 'desc' }],
+        });
+        const present = new Set(
+          parsed.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path} ${endpoint.version}`),
+        );
+        const handled = new Set<string>();
+        for (const snapshot of previousSnapshots) {
+          const key = `${snapshot.method} ${snapshot.path} ${snapshot.version}`;
+          if (present.has(key) || handled.has(key)) {
+            continue;
+          }
+          handled.add(key);
+          const endpoint = await tx.apiEndpoint.findFirst({
+            where: {
+              organizationId: access.organizationId,
+              method: snapshot.method,
+              path: snapshot.path,
+              version: snapshot.version,
+            },
+          });
+          if (!endpoint) continue;
+          removed += 1;
+          const status = deriveStatus({
+            deprecated: endpoint.deprecated,
+            documented: false,
+            observed: endpoint.observed,
+            lastSeenAt: endpoint.lastSeenAt,
+            now,
+          });
+          await tx.apiEndpoint.update({
+            where: { id: endpoint.id },
+            data: { documented: false, status, lastChangedAt: now },
+          });
+          await this.recordEndpointChange(tx, {
+            organizationId: access.organizationId,
+            endpointId: endpoint.id,
+            websiteId: endpoint.websiteId,
+            specificationId: specification.id,
+            changeType: ApiChangeType.ENDPOINT_REMOVED,
+            confidence: isFresh(endpoint.lastSeenAt, now)
+              ? ApiChangeConfidence.OBSERVED_TRAFFIC_CHANGE
+              : ApiChangeConfidence.UNVERIFIED_REMOVAL,
+            message: isFresh(endpoint.lastSeenAt, now)
+              ? `${snapshot.method} ${snapshot.path} was removed from the specification but still has recent telemetry.`
+              : `${snapshot.method} ${snapshot.path} was removed from the specification; runtime removal is not verified.`,
+            previous: snapshot.definition as Prisma.InputJsonValue,
+            current: {},
+            detectedAt: now,
+          });
+        }
       }
 
       await this.recordAudit(
@@ -587,11 +1041,32 @@ export class ApiSecurityService extends ScopedService {
           name: specification.name,
           version: specification.version,
           endpointCount: specification.endpointCount,
+          added,
+          changed,
+          removed,
         },
       );
 
-      return { specification, endpointCount: parsed.endpoints.length };
+      return { specification, endpointCount: parsed.endpoints.length, added, changed, removed };
     });
+  }
+
+  private recordEndpointChange(
+    tx: DatabaseTransaction,
+    data: {
+      organizationId: string;
+      endpointId: string | null;
+      websiteId: string | null;
+      specificationId: string | null;
+      changeType: ApiChangeType;
+      confidence: ApiChangeConfidence;
+      message: string;
+      previous: Prisma.InputJsonValue;
+      current: Prisma.InputJsonValue;
+      detectedAt: Date;
+    },
+  ) {
+    return tx.apiEndpointChange.create({ data });
   }
 
   async deleteSpecification(
