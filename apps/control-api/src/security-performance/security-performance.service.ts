@@ -394,7 +394,7 @@ export class SecurityPerformanceService extends ScopedService {
       range,
     );
     return this.run(access, auth, async (tx) => {
-      const [current, prior, gatewayRows, websiteRows] = await Promise.all([
+      const [current, prior, gatewayRows, websiteRows, activityWebsiteRows] = await Promise.all([
         this.aggregateBy(
           tx,
           access.organizationId,
@@ -434,9 +434,31 @@ export class SecurityPerformanceService extends ScopedService {
           where: { organizationId: access.organizationId },
           select: { id: true, name: true, domain: true },
         }),
+        // Activity rows can identify which websites a gateway served even when
+        // no verified Gateway telemetry row exists for that gateway id.
+        tx.$queryRaw<Array<{ gatewayId: string; websiteId: string }>>(Prisma.sql`
+          SELECT
+            "metadata"->>'gatewayId' AS "gatewayId",
+            "websiteId"::text AS "websiteId"
+          FROM "activity_logs"
+          ${this.filterSql(access.organizationId, range, {
+            websiteId: query.websiteId,
+            gatewayId: query.gatewayId,
+          })}
+            AND "metadata"->>'gatewayId' IS NOT NULL
+            AND "metadata"->>'gatewayId' <> ''
+            AND "websiteId" IS NOT NULL
+          GROUP BY 1, 2
+        `),
       ]);
 
       const websiteMap = new Map(websiteRows.map((website) => [website.id, website]));
+      const activityWebsiteMap = new Map<string, Set<string>>();
+      for (const row of activityWebsiteRows) {
+        const ids = activityWebsiteMap.get(row.gatewayId) ?? new Set<string>();
+        ids.add(row.websiteId);
+        activityWebsiteMap.set(row.gatewayId, ids);
+      }
       // Apply the requested filters to the verified telemetry rows too, so a
       // gateway filter never leaks unrelated gateways into the response.
       const visibleTelemetry = gatewayRows.filter((row) => {
@@ -458,10 +480,17 @@ export class SecurityPerformanceService extends ScopedService {
           const summary = this.toSummary(current.get(gatewayId));
           const priorSummary = this.toSummary(prior.get(gatewayId));
           const telemetry = telemetryMap.get(gatewayId) ?? null;
+          const websiteIds = [
+            ...new Set([
+              ...(telemetry?.websiteIds ?? []),
+              ...(activityWebsiteMap.get(gatewayId) ?? []),
+            ]),
+          ].filter((id) => !query.websiteId || id === query.websiteId);
           return {
             gatewayId,
-            websites: (telemetry?.websiteIds ?? [])
-              .filter((id) => !query.websiteId || id === query.websiteId)
+            // Verified telemetry and observed activity are merged so the
+            // gateway row always names the website(s) it actually served.
+            websites: websiteIds
               .map((id) => websiteMap.get(id))
               .filter((website): website is { id: string; name: string; domain: string } =>
                 Boolean(website),
@@ -1050,8 +1079,14 @@ function formatMs(value: number | null): string {
   return value === null ? 'not available' : `${value.toFixed(1)} ms`;
 }
 
-function direction(percent: number): string {
-  return percent >= 0 ? 'increased' : 'decreased';
+/**
+ * Keep insight wording factual near zero: a 0.00% movement is unchanged,
+ * not an increase. Tiny rounding-level movements are described the same way
+ * so the title never contradicts the displayed values.
+ */
+function changePhrase(percent: number): string {
+  if (Math.abs(percent) < 0.05) return 'unchanged';
+  return `${percent > 0 ? 'increased' : 'decreased'} ${Math.abs(percent).toFixed(1)}%`;
 }
 
 function buildInsights(
@@ -1073,7 +1108,7 @@ function buildInsights(
   if (p95.available && p95.percent !== null) {
     insights.push({
       severity: p95.percent > 10 ? 'warning' : p95.percent < -10 ? 'positive' : 'info',
-      title: `P95 latency ${direction(p95.percent)} ${Math.abs(p95.percent).toFixed(1)}%`,
+      title: `P95 latency ${changePhrase(p95.percent)}`,
       detail: `P95 total request duration moved from ${formatMs(comparison.p95Ms)} to ${formatMs(current.p95Ms)} across the two measured windows.`,
     });
   } else {
@@ -1093,7 +1128,7 @@ function buildInsights(
   if (avg.available && avg.percent !== null) {
     insights.push({
       severity: avg.percent > 10 ? 'warning' : avg.percent < -10 ? 'positive' : 'info',
-      title: `Average latency ${direction(avg.percent)} ${Math.abs(avg.percent).toFixed(1)}%`,
+      title: `Average latency ${changePhrase(avg.percent)}`,
       detail: `Average total request duration moved from ${formatMs(comparison.avgMs)} to ${formatMs(current.avgMs)}.`,
     });
   }
@@ -1108,7 +1143,7 @@ function buildInsights(
   if (volume.available && volume.percent !== null) {
     insights.push({
       severity: 'info',
-      title: `Request volume ${direction(volume.percent)} ${Math.abs(volume.percent).toFixed(1)}%`,
+      title: `Request volume ${changePhrase(volume.percent)}`,
       detail: `Observed requests moved from ${comparison.requests.toLocaleString()} to ${current.requests.toLocaleString()}.`,
     });
   }
@@ -1123,7 +1158,7 @@ function buildInsights(
     insights.push({
       severity:
         current.gatewayErrorRate > 0.05 ? 'warning' : errorRate.percent > 20 ? 'warning' : 'info',
-      title: `HTTP 5xx error rate ${direction(errorRate.percent)} ${Math.abs(errorRate.percent).toFixed(1)}%`,
+      title: `HTTP 5xx error rate ${changePhrase(errorRate.percent)}`,
       detail: `Current 5xx rate is ${(current.gatewayErrorRate * 100).toFixed(2)}% (${current.gatewayErrors} of ${current.requests} requests). This is a response-outcome signal, not a gateway processing measurement.`,
     });
   }

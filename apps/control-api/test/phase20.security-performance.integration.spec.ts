@@ -390,7 +390,9 @@ describe('Phase 20 security performance impact analyzer', () => {
     expect(gatewayA.metrics.requests).toBe(11);
     expect(gatewayA.metrics.measuredDuration).toBe(10);
     expect(gatewayA.metrics.p95Ms).toBeCloseTo(955, 5);
-    expect(gatewayA.websites).toEqual([]);
+    // Website association is derived from observed activity even when no
+    // verified gateway telemetry row exists.
+    expect(gatewayA.websites.map((website: { id: string }) => website.id)).toEqual([state.siteA1]);
     expect(gatewayA.telemetry.available).toBe(false);
     expect(gatewayA.gatewayProcessing.available).toBe(false);
     expect(gatewayA.changes.p95Ms.available).toBe(false);
@@ -408,6 +410,9 @@ describe('Phase 20 security performance impact analyzer', () => {
       'gateway-b',
     ]);
     expect(filtered.body.items[0].metrics.requests).toBe(2);
+    expect(filtered.body.items[0].websites.map((website: { id: string }) => website.id)).toEqual([
+      state.siteA2,
+    ]);
   });
 
   it('lists every registered website, including websites with no traffic', async () => {
@@ -518,6 +523,20 @@ describe('Phase 20 security performance impact analyzer', () => {
     expect(titles.join(' ')).toMatch(/gateway processing time is not measured/i);
     expect(titles.join(' ')).toMatch(/telemetry incomplete/i);
     expect(JSON.stringify(response.body)).not.toMatch(/gateway caused/i);
+
+    // A zero movement must be described as unchanged, never as an increase.
+    const samePeriod = await a()
+      .agent.get(
+        `${base()}/insights?${currentQuery()}&compareFrom=${encodeURIComponent(
+          iso(currentFrom),
+        )}&compareTo=${encodeURIComponent(iso(currentTo))}`,
+      )
+      .expect(200);
+    const sameTitles = samePeriod.body.insights
+      .map((insight: { title: string }) => insight.title)
+      .join(' ');
+    expect(sameTitles).toMatch(/unchanged/i);
+    expect(sameTitles).not.toMatch(/increased 0\.0%/i);
   });
 
   it('validates custom ranges and rejects malformed filters', async () => {
